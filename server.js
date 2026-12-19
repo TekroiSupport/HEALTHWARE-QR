@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { decode, DecodeError } from './lib/decode.js';
 import { ItemIndex } from './lib/match.js';
 import { resolveScan, checkScans, buildDocument, MODES } from './lib/receive.js';
+import { resolveLinkScan, linkState } from './lib/link.js';
 import { ServiceLayer, ServiceLayerError } from './lib/sl.js';
 import { loadConfig } from './lib/config.js';
 
@@ -74,10 +75,13 @@ export function createApp(config, { fetchImpl = fetch, log = console } = {}) {
       return m;
     };
     for (const [code, serials] of byItem('serial')) {
-      const known = new Set(await sl.knownSerials(code, serials));
+      const rows = await sl.findSerials(code, serials);
       for (const serial of serials) {
-        if (mode === 'receive' && known.has(serial)) problems.push(`Serial ${serial} of ${code} is already in SAP`);
-        if (mode === 'deliver' && !known.has(serial)) problems.push(notInSap('Serial', serial, code));
+        const state = linkState(rows, serial);
+        if (mode === 'receive' && state.state === 'matches') problems.push(`Serial ${serial} of ${code} is already in SAP`);
+        if (mode === 'receive' && state.state === 'linked') problems.push(`Serial ${serial} of ${code} is already in SAP, linked to SAP serial ${state.serial.serialNumber}`);
+        // Delivery lines carry the SAP serial, which the label serial was mapped to on scanning.
+        if (mode === 'deliver' && state.state !== 'matches') problems.push(notInSap('Serial', serial, code));
       }
     }
     if (mode === 'deliver') {
@@ -157,6 +161,18 @@ export function createApp(config, { fetchImpl = fetch, log = console } = {}) {
         throw e;
       }
       const result = resolveScan(decoded, { index, po: o, scans: arr(body.scans), pending: body.pending ?? null, mode, today: today() });
+      if (result.status === 'added' && mode === 'deliver' && result.line.serial) {
+        // The label serial may be linked to an old SAP serial: deliver that SAP serial.
+        const label = result.line.serial;
+        const state = linkState(await session.sl.findSerials(result.line.itemCode, [label]), label);
+        if (state.state === 'linked') {
+          result.line.serial = state.serial.serialNumber;
+          result.line.labelSerial = label;
+          if (arr(body.scans).some((x) => x.itemCode === result.line.itemCode && x.serial === result.line.serial)) {
+            return { status: 'error', message: `Label serial ${label} (SAP serial ${result.line.serial}) of ${result.line.itemCode} is already scanned` };
+          }
+        }
+      }
       if (result.status === 'added') {
         const [problem] = await trackingProblems(session.sl, mode, [result.line]);
         if (problem) return { status: 'error', message: problem };
@@ -183,6 +199,70 @@ export function createApp(config, { fetchImpl = fetch, log = console } = {}) {
       const kind = mode === 'deliver' ? 'Delivery' : 'GRPO';
       log.info?.(`${session.sl.userName} ${created.draft ? 'draft ' : ''}${kind} ${created.docNum} from ${MODES[mode].label} ${o.docNum}, ${scans.length} scans`);
       return { status: 'posted', mode, ...created, orderDocNum: o.docNum, lines: doc.DocumentLines.length };
+    },
+
+    'GET /api/warehouses': async (req, res, body, session) => {
+      need(session);
+      return { warehouses: await session.sl.warehouses(), default: config.linkWarehouse };
+    },
+
+    // Link stock: find the item and label serial, then the SAP serials it can be linked to.
+    'POST /api/link/scan': async (req, res, body, session) => {
+      need(session);
+      const warehouse = String(body.warehouse ?? '').trim();
+      if (!warehouse) throw new HttpError(400, 'Pick a warehouse');
+      const index = await items(session.sl);
+      let decoded = { format: 'plain', text: '' };
+      if (!body.chooseItem) {
+        try {
+          decoded = decode(body.raw, { gsAliases: config.gsAliases });
+        } catch (e) {
+          if (e instanceof DecodeError) return { status: 'error', message: e.message };
+          throw e;
+        }
+      }
+      const r = resolveLinkScan(decoded, { index, pending: body.pending ?? null, chooseItem: body.chooseItem ?? null });
+      if (r.status !== 'ready') return r;
+
+      const { item, labelSerial } = r;
+      const state = linkState(await session.sl.findSerials(item.itemCode, [labelSerial]), labelSerial);
+      if (state.state === 'matches') {
+        return { status: 'matches', item, labelSerial, message: `${item.itemCode} serial ${labelSerial} is already in SAP under the label's serial: nothing to link` };
+      }
+      if (state.state === 'linked') {
+        return { status: 'linked', item, labelSerial, sapSerial: state.serial.serialNumber, message: `Label serial ${labelSerial} is already linked to SAP serial ${state.serial.serialNumber} of ${item.itemCode}` };
+      }
+      const { serials, stockChecked } = await session.sl.unlinkedSerials(item.itemCode, warehouse);
+      if (!serials.length) {
+        return { status: 'error', message: `${item.itemCode} has no unlinked serials${stockChecked ? ` in stock in ${warehouse}` : ''}: check the warehouse, or receive this unit` };
+      }
+      return { status: 'pick', item, labelSerial, manufactureDate: r.manufactureDate, warehouse, stockChecked, candidates: serials };
+    },
+
+    'POST /api/link/save': async (req, res, body, session) => {
+      need(session);
+      const labelSerial = String(body.labelSerial ?? '').trim();
+      if (!labelSerial || !body.itemCode || !body.absEntry) throw new HttpError(400, 'Missing item, SAP serial or label serial');
+      const target = await session.sl.serialDetail(body.absEntry);
+      if (target.itemCode !== body.itemCode) throw new HttpError(409, `SAP serial ${target.serialNumber} is not of ${body.itemCode}`);
+      if (target.mfrSerialNo) throw new HttpError(409, `SAP serial ${target.serialNumber} is already linked to label serial ${target.mfrSerialNo}`);
+      const state = linkState(await session.sl.findSerials(body.itemCode, [labelSerial]), labelSerial);
+      if (state.state !== 'unlinked') throw new HttpError(409, `Label serial ${labelSerial} is already in SAP for ${body.itemCode}`);
+      const date = !target.manufactureDate && /^\d{4}-\d{2}-\d{2}$/.test(body.manufactureDate ?? '') ? body.manufactureDate : null;
+      await session.sl.setMfrSerial(target.absEntry, labelSerial, date);
+      log.info?.(`${session.sl.userName} linked ${body.itemCode} SAP serial ${target.serialNumber} to label serial ${labelSerial}`);
+      return { status: 'saved', itemCode: body.itemCode, absEntry: target.absEntry, sapSerial: target.serialNumber, labelSerial };
+    },
+
+    'POST /api/link/undo': async (req, res, body, session) => {
+      need(session);
+      const target = await session.sl.serialDetail(body.absEntry);
+      if (!target.mfrSerialNo || target.mfrSerialNo !== body.labelSerial) {
+        throw new HttpError(409, `SAP serial ${target.serialNumber} is not linked to label serial ${body.labelSerial}`);
+      }
+      await session.sl.setMfrSerial(target.absEntry, '');
+      log.info?.(`${session.sl.userName} unlinked ${target.itemCode} SAP serial ${target.serialNumber} from label serial ${body.labelSerial}`);
+      return { status: 'undone', sapSerial: target.serialNumber };
     },
 
     'POST /api/items/refresh': async (req, res, body, session) => {

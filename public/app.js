@@ -17,12 +17,13 @@ const TEXT = {
     search: 'Search SO number or customer', empty: 'No open sales orders found.',
     toDo: 'To deliver', doc: 'delivery', Doc: 'Delivery',
   },
+  link: { listTitle: 'Link stock' },
 };
 const T = () => TEXT[state.mode];
 
 const state = {
   me: null,
-  mode: localStorage.getItem('rwscan:mode') === 'deliver' ? 'deliver' : 'receive',
+  mode: ['deliver', 'link'].includes(localStorage.getItem('rwscan:mode')) ? localStorage.getItem('rwscan:mode') : 'receive',
   pos: [],
   po: null,
   scans: [],
@@ -66,7 +67,8 @@ function loadScans(docEntry) {
 // ---------- views ----------
 
 function show(view) {
-  for (const v of ['login', 'pos', 'receive', 'done']) $(`view-${v}`).hidden = v !== view;
+  for (const v of ['login', 'pos', 'receive', 'link', 'done']) $(`view-${v}`).hidden = v !== view;
+  $('modes').hidden = view !== 'pos' && view !== 'link';
   $('back').hidden = view !== 'receive';
   $('logout').hidden = view === 'login';
   $('footer').hidden = view !== 'receive';
@@ -85,6 +87,11 @@ function show(view) {
   if (view === 'done') {
     $('title').textContent = 'RW Scan';
     $('subtitle').textContent = '';
+  }
+  if (view === 'link') {
+    $('title').textContent = 'Link stock';
+    $('subtitle').textContent = state.me ? `${state.me.user} · ${state.me.company}` : '';
+    setTimeout(() => $('link-input').focus({ preventScroll: true }), 0);
   }
   if (view === 'receive') focusScan();
   updateBarLogo();
@@ -161,6 +168,7 @@ function setMode(mode) {
     b.classList.toggle('on', on);
     b.setAttribute('aria-selected', String(on));
   }
+  if (mode === 'link') return;
   $('po-search').placeholder = T().search;
   $('po-search').setAttribute('aria-label', T().search);
   $('po-list-label').textContent = T().listLabel;
@@ -172,6 +180,8 @@ for (const b of document.querySelectorAll('.segmented button')) {
   b.addEventListener('click', () => {
     if (b.dataset.mode === state.mode) return;
     setMode(b.dataset.mode);
+    if (state.mode === 'link') { show('link'); openLink(); return; }
+    show('pos');
     $('po-search').value = '';
     state.pos = [];
     loadPos().catch(showPosError);
@@ -280,6 +290,7 @@ function render() {
       el('div', { class: 'scan-top' },
         el('strong', {}, s.itemCode),
         s.serial ? el('span', { class: 'code-chip' }, `SN ${s.serial}`) : null,
+        s.labelSerial ? el('span', { class: 'code-chip' }, `Label ${s.labelSerial}`) : null,
         s.batch ? el('span', { class: 'code-chip' }, `Batch ${s.batch}`) : null),
       el('div', { class: 'scan-meta' }, [s.itemName, s.quantity !== 1 ? `Qty ${s.quantity}` : null, s.manufactureDate ? `Made ${formatDate(s.manufactureDate)}` : null, s.expiryDate ? `Expires ${formatDate(s.expiryDate)}` : null].filter(Boolean).join(' · '))),
     el('button', { class: 'icon-btn', 'aria-label': `Remove ${s.itemCode} ${s.serial ?? s.batch ?? ''}`.trim(), title: 'Remove', onclick: () => removeScan(s.id) }, icon('x')))));
@@ -353,7 +364,7 @@ async function submitScan(raw, { fromCamera = false } = {}) {
       state.scans.push({ id, ...r.line });
       freshId = id;
       state.pending = null;
-      const what = `${r.line.itemCode}${r.line.serial ? ` · SN ${r.line.serial}` : ''}${r.line.batch ? ` · Batch ${r.line.batch}` : ''}`;
+      const what = `${r.line.itemCode}${r.line.serial ? ` · SN ${r.line.serial}` : ''}${r.line.labelSerial ? ` (label ${r.line.labelSerial})` : ''}${r.line.batch ? ` · Batch ${r.line.batch}` : ''}`;
       if (r.warnings?.length) { setStatus('warn', `Added ${what}`, r.warnings.join(' ')); feedback('warn'); } else { setStatus('ok', `Added ${what}`, r.line.itemName); feedback('ok'); }
     } else if (r.status === 'need') {
       state.pending = r.pending;
@@ -376,14 +387,17 @@ async function submitScan(raw, { fromCamera = false } = {}) {
 
 // Keyboard-wedge scanners type the code and press Enter. Ctrl+] is how many of them send GS.
 const input = $('scan-input');
-input.addEventListener('keydown', (e) => {
-  if (e.ctrlKey && (e.key === ']' || e.code === 'BracketRight')) {
-    e.preventDefault();
-    const { selectionStart: a, selectionEnd: b, value } = input;
-    input.value = value.slice(0, a) + GS + value.slice(b);
-    input.setSelectionRange(a + 1, a + 1);
-  }
-});
+function acceptGs(field) {
+  field.addEventListener('keydown', (e) => {
+    if (e.ctrlKey && (e.key === ']' || e.code === 'BracketRight')) {
+      e.preventDefault();
+      const { selectionStart: a, selectionEnd: b, value } = field;
+      field.value = value.slice(0, a) + GS + value.slice(b);
+      field.setSelectionRange(a + 1, a + 1);
+    }
+  });
+}
+acceptGs(input);
 $('scan-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const raw = input.value;
@@ -562,6 +576,7 @@ async function start() {
     return;
   }
   setMode(state.mode);
+  if (state.mode === 'link') { show('link'); return openLink(); }
   show('pos');
   await loadPos().catch(showPosError);
 }
@@ -573,6 +588,7 @@ fetch('/api/info').then((r) => r.json()).then((info) => {
   isDemo = Boolean(info.demo);
   $('demo-note').hidden = !isDemo;
   if (state.po) renderTestLabels();
+  renderLinkTestLabels();
 }).catch(() => {});
 
 // ---------- test labels (demo only) ----------
@@ -623,3 +639,213 @@ function renderTestLabels() {
 }
 
 start();
+
+// ---------- link stock ----------
+
+// Old stock has SAP serials such as "34". Scanning its RW label and picking the SAP serial
+// saves the label serial on it, so a delivery scan of the label finds the unit.
+
+const link = { pending: null, ready: null, done: JSON.parse(localStorage.getItem('rwscan:links') ?? '[]') };
+const saveLinks = () => localStorage.setItem('rwscan:links', JSON.stringify(link.done.slice(-200)));
+
+async function openLink() {
+  renderLinks();
+  renderLinkTestLabels();
+  setLinkStatus('idle', 'Pick the warehouse, then scan the label of an old unit.');
+  if ($('link-whs').options.length) return;
+  try {
+    const { warehouses, default: preferred } = await api('GET', '/api/warehouses');
+    const saved = localStorage.getItem('rwscan:link-whs');
+    $('link-whs').replaceChildren(...warehouses.map((w) => el('option', { value: w.code }, `${w.code} · ${w.name}`)));
+    $('link-whs').value = warehouses.some((w) => w.code === saved) ? saved : preferred;
+  } catch (err) {
+    setLinkStatus('err', err.message);
+  }
+}
+
+$('link-whs').addEventListener('change', () => {
+  localStorage.setItem('rwscan:link-whs', $('link-whs').value);
+  clearChoice();
+  $('link-input').focus();
+});
+
+function setLinkStatus(kind, text, detail) {
+  const s = $('link-status');
+  s.className = `feedback ${kind}`;
+  if (kind === 'idle') { s.replaceChildren(text); return; }
+  const glyph = { ok: 'ok', warn: 'warn', info: 'scan', err: 'err' }[kind];
+  s.replaceChildren(
+    el('span', { class: 'ico' }, icon(glyph)),
+    el('div', { class: 'txt' }, el('div', { class: 'head' }, text), detail ? el('div', { class: 'sub' }, detail) : null));
+}
+
+function setLinkPending(pending, text) {
+  link.pending = pending;
+  $('link-pending').hidden = !pending;
+  $('link-pending-text').textContent = text ?? '';
+}
+
+function clearChoice() {
+  link.ready = null;
+  $('link-choice').hidden = true;
+}
+
+$('link-pending-cancel').addEventListener('click', () => { setLinkPending(null); setLinkStatus('idle', 'Cancelled. Scan the next label.'); $('link-input').focus(); });
+$('link-choice-cancel').addEventListener('click', () => { clearChoice(); setLinkStatus('idle', 'Cancelled. Scan the next label.'); $('link-input').focus(); });
+
+acceptGs($('link-input'));
+$('link-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const raw = $('link-input').value;
+  $('link-input').value = '';
+  if (raw) linkScan({ raw });
+});
+$('link-keyboard').addEventListener('click', () => {
+  const f = $('link-input');
+  const typing = f.getAttribute('inputmode') !== 'none';
+  f.setAttribute('inputmode', typing ? 'none' : 'text');
+  $('link-keyboard').classList.toggle('active', !typing);
+  f.blur();
+  f.focus();
+});
+
+async function linkScan({ raw = '', chooseItem = null }) {
+  clearChoice();
+  try {
+    const r = await api('POST', '/api/link/scan', { warehouse: $('link-whs').value, raw, pending: link.pending, chooseItem });
+    if (r.status === 'need') {
+      setLinkPending(r.pending, r.need === 'part' ? 'Now scan the part-number barcode (top left)' : `Now scan the serial barcode of ${r.pending.item.itemCode}`);
+      setLinkStatus('info', r.message);
+      feedback('warn');
+      return;
+    }
+    setLinkPending(null);
+    if (r.status === 'choose') {
+      showChoice({
+        title: 'Which item is this?',
+        sub: r.message,
+        note: '',
+        oldest: null,
+        options: r.items.map((i) => ({ main: i.itemCode, sub: `${i.itemName} · ${i.partNumber}`, onclick: () => { link.pending = r.pending; linkScan({ chooseItem: i.itemCode }); } })),
+      });
+      setLinkStatus('info', r.message);
+      feedback('warn');
+      return;
+    }
+    if (r.status === 'matches') { setLinkStatus('ok', 'Already matches SAP', r.message); feedback('ok'); return; }
+    if (r.status === 'linked') { setLinkStatus('warn', 'Already linked', r.message); feedback('warn'); return; }
+    if (r.status === 'pick') {
+      link.ready = r;
+      const oldest = r.candidates[0];
+      showChoice({
+        title: `${r.item.itemCode} · label serial ${r.labelSerial}`,
+        sub: r.item.itemName,
+        note: r.stockChecked
+          ? `Which SAP serial is this unit? These are in stock in ${r.warehouse} and not linked yet, oldest first.`
+          : 'Stock could not be checked in this SAP: these are all unlinked serials of the item. Pick one you know is on the shelf.',
+        warn: !r.stockChecked,
+        oldest: { label: `Use oldest: SAP serial ${oldest.serialNumber}`, onclick: () => saveLink(oldest) },
+        options: r.candidates.map((c) => ({ main: c.serialNumber, sub: c.inDate ? `received ${formatDate(c.inDate)}` : '', onclick: () => saveLink(c) })),
+      });
+      setLinkStatus('info', `${r.candidates.length} SAP serial${r.candidates.length === 1 ? '' : 's'} to choose from`);
+      feedback('warn');
+      return;
+    }
+    setLinkStatus('err', r.message ?? 'Scan not accepted', link.pending ? 'Start this label again.' : undefined);
+    feedback('err');
+  } catch (err) {
+    setLinkPending(null);
+    setLinkStatus('err', err.message);
+    feedback('err');
+  } finally {
+    $('link-input').focus({ preventScroll: true });
+  }
+}
+
+function showChoice({ title, sub, note, warn = false, oldest, options }) {
+  $('link-choice').hidden = false;
+  $('link-choice-title').textContent = title;
+  $('link-choice-sub').textContent = sub ?? '';
+  $('link-choice-note').textContent = note ?? '';
+  $('link-choice-note').hidden = !note;
+  $('link-choice-note').classList.toggle('warn', warn);
+  $('link-oldest').hidden = !oldest;
+  if (oldest) {
+    $('link-oldest').textContent = oldest.label;
+    $('link-oldest').onclick = oldest.onclick;
+  }
+  $('link-candidates').replaceChildren(...options.map((o) => el('li', {},
+    el('button', { type: 'button', onclick: o.onclick }, el('b', {}, o.main), o.sub ? el('span', {}, o.sub) : null))));
+}
+
+async function saveLink(candidate) {
+  const r = link.ready;
+  if (!r) return;
+  try {
+    const saved = await api('POST', '/api/link/save', {
+      itemCode: r.item.itemCode, absEntry: candidate.absEntry, labelSerial: r.labelSerial, manufactureDate: r.manufactureDate,
+    });
+    link.done.push({ itemCode: r.item.itemCode, itemName: r.item.itemName, sapSerial: saved.sapSerial, labelSerial: r.labelSerial, absEntry: saved.absEntry, warehouse: r.warehouse });
+    saveLinks();
+    clearChoice();
+    renderLinks();
+    setLinkStatus('ok', `Linked ${r.item.itemCode}: label ${r.labelSerial} → SAP serial ${saved.sapSerial}`, r.item.itemName);
+    feedback('ok');
+  } catch (err) {
+    setLinkStatus('err', err.message);
+    feedback('err');
+  }
+  $('link-input').focus({ preventScroll: true });
+}
+
+async function undoLink(entry) {
+  if (!confirm(`Remove label serial ${entry.labelSerial} from SAP serial ${entry.sapSerial} of ${entry.itemCode}?`)) return;
+  try {
+    await api('POST', '/api/link/undo', { absEntry: entry.absEntry, labelSerial: entry.labelSerial });
+    link.done = link.done.filter((x) => x !== entry);
+    saveLinks();
+    renderLinks();
+    setLinkStatus('idle', `Link removed: SAP serial ${entry.sapSerial} has no label serial again.`);
+  } catch (err) {
+    setLinkStatus('err', err.message);
+  }
+}
+
+function renderLinks() {
+  $('link-count').textContent = link.done.length ? String(link.done.length) : '';
+  $('link-empty').hidden = link.done.length > 0;
+  $('link-list').replaceChildren(...[...link.done].reverse().map((d) => el('li', {},
+    el('div', { class: 'scan-main' },
+      el('div', { class: 'scan-top' },
+        el('strong', {}, d.itemCode),
+        el('span', { class: 'code-chip' }, `SAP ${d.sapSerial}`),
+        el('span', {}, '→'),
+        el('span', { class: 'code-chip' }, `Label ${d.labelSerial}`)),
+      el('div', { class: 'scan-meta' }, [d.itemName, d.warehouse].filter(Boolean).join(' · '))),
+    el('button', { class: 'text-btn', onclick: () => undoLink(d) }, 'Undo'))));
+}
+
+function renderLinkTestLabels() {
+  const box = $('link-test-labels');
+  box.hidden = !isDemo;
+  if (box.hidden) return;
+  const btn = (label, hint, raw) => el('button', {
+    type: 'button', class: 'test-label', title: hint,
+    onclick: () => linkScan({ raw: typeof raw === 'function' ? raw() : raw }),
+  }, label);
+  const groups = [
+    ['Part-number barcodes of old stock (top left)', [
+      btn('8393933', 'HWPL20421 sheath tube: SAP serials 34, 39, 4-3 in STK-WH', '8393933'),
+      btn('83930073', 'HWPL20428 pistol handle: SAP serials 1625481-1, 9 in STK-WH', '83930073'),
+    ]],
+    ['Serial barcodes (bottom left)', [
+      btn('Label serial (new)', 'A label serial not in SAP yet', () => newSerial()),
+    ]],
+    ['2D codes', [
+      btn('Telescope 2D code', 'Serial 1101190502 already in SAP: nothing to link', gs1Telescope('1101190502')),
+      btn('8686414', 'The telescope part number, after its 2D code', '8686414'),
+    ]],
+  ];
+  $('link-test-groups').replaceChildren(...groups.map(([title, buttons]) =>
+    el('div', { class: 'test-group' }, el('p', {}, title), el('div', { class: 'test-buttons' }, buttons))));
+}

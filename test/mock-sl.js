@@ -2,9 +2,12 @@
 // Used by the tests and by `npm run demo`. It is not SAP: it does not post stock.
 
 import http from 'node:http';
-import { slItems, slPurchaseOrders, slSalesOrders, slSerials, slBatches } from './fixtures.js';
+import { slItems, slPurchaseOrders, slSalesOrders, slSerials, slBatches, slWarehouses } from './fixtures.js';
 
-export function startMockServiceLayer({ port = 0, items = slItems, purchaseOrders = slPurchaseOrders, salesOrders = slSalesOrders, serials = slSerials, batches = slBatches } = {}) {
+export function startMockServiceLayer({ port = 0, items = slItems, purchaseOrders = slPurchaseOrders, salesOrders = slSalesOrders, serials: serialsIn = slSerials, batches = slBatches, sqlQueries = true } = {}) {
+  // A copy, so links written in one test or demo run do not leak into the next.
+  const serials = serialsIn.map((x) => ({ ...x }));
+  const queries = new Map();
   const posted = [];
   const sessions = new Set();
   let nextDoc = 500;
@@ -83,8 +86,47 @@ export function startMockServiceLayer({ port = 0, items = slItems, purchaseOrder
     if (req.method === 'GET' && p === 'SerialNumberDetails') {
       const filter = url.searchParams.get('$filter') ?? '';
       const itemCode = /ItemCode eq '([^']+)'/.exec(filter)?.[1];
-      const wanted = [...filter.matchAll(/SerialNumber eq '([^']+)'/g)].map((m) => m[1]);
-      return send(200, { value: serials.filter((s) => s.ItemCode === itemCode && wanted.includes(s.SerialNumber)) });
+      const mine = serials.filter((x) => x.ItemCode === itemCode);
+      if (/MfrSerialNo eq null/.test(filter)) {
+        return send(200, { value: mine.filter((x) => !x.MfrSerialNo).sort((a, b) => a.AdmissionDate.localeCompare(b.AdmissionDate) || a.DocEntry - b.DocEntry) });
+      }
+      const bySerial = [...filter.matchAll(/(?<!Mfr)SerialNumber eq '([^']*)'/g)].map((m) => m[1]);
+      const byMfr = [...filter.matchAll(/MfrSerialNo eq '([^']*)'/g)].map((m) => m[1]);
+      return send(200, { value: mine.filter((x) => bySerial.includes(x.SerialNumber) || (x.MfrSerialNo && byMfr.includes(x.MfrSerialNo))) });
+    }
+    const snMatch = /^SerialNumberDetails\((\d+)\)$/.exec(p);
+    if (snMatch) {
+      const sn = serials.find((x) => x.DocEntry === Number(snMatch[1]));
+      if (!sn) return fail(404, 'No matching records found (ODBC -2028)');
+      if (req.method === 'GET') return send(200, sn);
+      if (req.method === 'PATCH') {
+        const b = JSON.parse(body);
+        if ('MfrSerialNo' in b) sn.MfrSerialNo = b.MfrSerialNo;
+        if ('ManufactureDate' in b) sn.ManufactureDate = b.ManufactureDate;
+        return send(204);
+      }
+    }
+
+    if (req.method === 'GET' && p === 'Warehouses') return send(200, { value: slWarehouses });
+
+    if (req.method === 'POST' && p === 'SQLQueries') {
+      if (!sqlQueries) return fail(404, 'Unrecognized resource path.');
+      const q = JSON.parse(body);
+      if (queries.has(q.SqlCode)) return fail(400, 'This entry already exists in the following tables (OSQL)');
+      queries.set(q.SqlCode, q);
+      return send(201, q);
+    }
+    const sqlMatch = /^SQLQueries\('([^']+)'\)\/List$/.exec(p);
+    if (req.method === 'POST' && sqlMatch) {
+      if (!queries.has(sqlMatch[1])) return fail(404, 'No matching records found');
+      const params = JSON.parse(body).ParamList ?? '';
+      const item = /item='([^']*)'/.exec(params)?.[1];
+      const whs = /whs='([^']*)'/.exec(params)?.[1];
+      const value = serials
+        .filter((x) => x.ItemCode === item && x.WhsCode === whs && x.InStock && !x.MfrSerialNo)
+        .sort((a, b) => a.AdmissionDate.localeCompare(b.AdmissionDate) || a.DocEntry - b.DocEntry)
+        .map((x) => ({ AbsEntry: x.DocEntry, DistNumber: x.SerialNumber, InDate: x.AdmissionDate }));
+      return send(200, { value });
     }
 
     if (req.method === 'POST' && ['Drafts', 'PurchaseDeliveryNotes', 'DeliveryNotes'].includes(p)) {
@@ -115,7 +157,7 @@ export function startMockServiceLayer({ port = 0, items = slItems, purchaseOrder
   return new Promise((resolve) => {
     server.listen(port, '127.0.0.1', () => {
       const { port: actual } = server.address();
-      resolve({ url: `http://127.0.0.1:${actual}/b1s/v1`, posted, close: () => new Promise((r) => server.close(r)) });
+      resolve({ url: `http://127.0.0.1:${actual}/b1s/v1`, posted, serials, close: () => new Promise((r) => server.close(r)) });
     });
   });
 }

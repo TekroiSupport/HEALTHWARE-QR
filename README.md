@@ -6,6 +6,7 @@ A small web app for phones and handheld scanners, with two jobs:
 | --- | --- | --- | --- |
 | **Receive** | an open Richard Wolf purchase order | each box arriving | a Goods Receipt PO with new serials or batches and their dates |
 | **Deliver** | an open sales order (search by SO number or customer) | each unit leaving | a Delivery with the serials or batches already in stock |
+| **Link stock** | a warehouse | the label of an old unit, then the SAP serial it is | the label serial on that SAP serial (Manufacturer Serial No.) |
 
 Serial and batch numbers come from the label, not from typing.
 
@@ -43,12 +44,30 @@ part-number barcode (top left). The serial and dates still come from the 2D code
 Only the order's Richard Wolf lines are scanned. Other lines on a sales order (services, other
 brands) stay open on it.
 
-### Serials received before scanning
+### Old stock: Link stock
 
 Two thirds of the RW serials in HEALTHWARE's stock (Dec 2026) are not the label's serial: SAP
-holds values such as `34`, `4-3` or `5RW196218`. A label scan cannot find those. For such a unit,
-scan the part-number barcode, then type the serial exactly as SAP has it (keyboard button in the
-scan box). Stock received with this app always carries the label's serial.
+holds values such as `34`, `4-3` or `5RW196218`, so a label scan cannot find those units.
+
+**Link stock** fixes this once per unit, without printing anything:
+
+1. Pick the warehouse and scan the unit's RW label (2D code, or part number then serial).
+2. The app lists that item's SAP serials that are in stock in the warehouse and not linked yet,
+   oldest first. Tap the one that is this unit, or **Use oldest** when they cannot be told apart.
+3. The label serial is saved in that SAP serial's **Manufacturer Serial No.** (and the label's
+   manufacturing date, when SAP has none). Links made on the device can be undone.
+
+From then on a delivery scan of the label finds the unit and delivers it under its SAP serial,
+and receiving refuses the label serial as already in SAP. A label serial that already is the SAP
+serial needs no link; the app says so.
+
+Until a unit is linked, it can still be delivered by scanning the part number and typing the
+serial exactly as SAP has it (keyboard button in the scan box).
+
+**Which serials are in stock** is read with a Service Layer SQL query (`RWSCAN_UNLINKED_SERIALS`,
+created on first use, reading OSRN and OSRQ). It needs Service Layer 10.0 FP2011 or later, and
+OSRN and OSRQ allowed for SQL queries. Without it, the app offers every unlinked serial of the
+item and warns that stock was not checked.
 
 Scans stay on the device until saved, so a dropped connection or an expired SAP login loses nothing.
 
@@ -69,6 +88,7 @@ npm start
 | `RW_ITEM_GROUPS` | Item groups holding RW items | `281,282` |
 | `GRPO_SERIES` | Document series for the GRPO (e.g. `2228` = HWGD2627) | user's default |
 | `DELIVERY_SERIES` | Document series for the Delivery (e.g. `2215` = HWDC2627) | user's default |
+| `LINK_WAREHOUSE` | Warehouse the Link stock screen starts on | `STK-WH` |
 | `POST_AS` | `draft` (saved to Drafts for checking) or `document` (posted GRPO / Delivery) | `draft` |
 | `GS_ALIASES` | Characters the scanner sends instead of GS, comma-separated | none |
 | `PORT`, `HOST` | Where the app listens | `8443`, `0.0.0.0` |
@@ -109,8 +129,11 @@ On Android phones with Chrome, the **Camera** button appears and reads the 2D co
    from drafts; if so, use `POST_AS=document` with a test company first.
 4. Check that the Service Layer allows `contains(CardName, …)` in the sales order search
    (SAP B1 9.3 and later do).
-5. Give storekeepers SAP users that may add Goods Receipt POs and Deliveries (or drafts).
-6. Set `GRPO_SERIES` and `DELIVERY_SERIES` if the documents must use specific numbering series.
+5. Give storekeepers SAP users that may add Goods Receipt POs and Deliveries (or drafts), and
+   update serial number details (for Link stock).
+6. For Link stock, allow tables OSRN and OSRQ for Service Layer SQL queries (or accept the
+   fallback without a stock check), then link a few test units and deliver one of them.
+7. Set `GRPO_SERIES` and `DELIVERY_SERIES` if the documents must use specific numbering series.
 
 ## Open with Richard Wolf
 
@@ -136,7 +159,8 @@ can also type a part number (e.g. `8686414`) or a label's printed text
 (e.g. `(01)04055207019832(11)260703(21)1101190999`) into the scan box and press Enter.
 
 The mock (`test/mock-sl.js`) uses real HEALTHWARE items, PO 1249 and SO 1668, plus a made-up
-PO 9001 and SO 9101 (try SO 9101 for deliveries).
+PO 9001 and SO 9101 (try SO 9101 for deliveries). For Link stock, try part number `8393933`
+then **Label serial (new)**: SAP serials 34, 39 and 4-3 are offered.
 It does not post anything.
 
 | File | What it does |
@@ -144,6 +168,7 @@ It does not post anything.
 | `lib/decode.js` | Reads GS1, RW part-number and 1D codes |
 | `lib/match.js` | Finds the SAP item for a GTIN or part number |
 | `lib/receive.js` | Scan rules, checks, and the Goods Receipt PO / Delivery body |
+| `lib/link.js` | Link stock: which item and label serial a scan is, and how it stands in SAP |
 | `lib/sl.js` | Service Layer calls |
 | `server.js` | Web server and API |
 | `public/` | The app storekeepers use |

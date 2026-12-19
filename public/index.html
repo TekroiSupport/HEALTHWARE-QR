@@ -55,12 +55,14 @@
       </div>
     </section>
 
+    <div id="modes" class="segmented three" role="tablist" aria-label="What to do" hidden>
+      <button type="button" role="tab" data-mode="receive" class="on" aria-selected="true">Receive</button>
+      <button type="button" role="tab" data-mode="deliver" aria-selected="false">Deliver</button>
+      <button type="button" role="tab" data-mode="link" aria-selected="false">Link stock</button>
+    </div>
+
     <!-- Purchase orders -->
     <section id="view-pos" class="view" hidden>
-      <div class="segmented" role="tablist" aria-label="Direction">
-        <button type="button" role="tab" data-mode="receive" class="on" aria-selected="true">Receive</button>
-        <button type="button" role="tab" data-mode="deliver" aria-selected="false">Deliver</button>
-      </div>
       <div class="search-row">
         <input id="po-search" type="search" placeholder="Search PO number or vendor ref" aria-label="Find an order">
         <button id="po-reload" class="icon-btn soft" aria-label="Refresh"><svg><use href="#i-refresh"/></svg></button>
@@ -111,6 +113,52 @@
       </div>
       <ul id="scan-list" class="scans"></ul>
       <p id="scan-empty" class="empty">Nothing scanned yet.</p>
+    </section>
+
+    <!-- Link stock: give old stock its label serial -->
+    <section id="view-link" class="view" hidden>
+      <p class="link-intro">For stock received before label scanning. Scan a unit's Richard Wolf label, then pick
+        which SAP serial it is. The label serial is saved on that SAP serial, so a delivery scan finds it.</p>
+      <label class="whs-row">Warehouse
+        <select id="link-whs" aria-label="Warehouse"></select>
+      </label>
+      <div class="scan-dock">
+        <form id="link-form" class="scan-field">
+          <svg class="scan-icon"><use href="#i-scan"/></svg>
+          <input id="link-input" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="none"
+                 placeholder="Scan the label of an old unit" aria-label="Scanned code">
+          <button type="button" id="link-keyboard" class="icon-btn soft small" aria-label="Type a code" title="Type a code"><svg><use href="#i-keyboard"/></svg></button>
+        </form>
+        <div id="link-status" class="feedback idle" role="status" aria-live="assertive"></div>
+        <div id="link-pending" class="pending" hidden>
+          <span class="pulse" aria-hidden="true"></span>
+          <span id="link-pending-text"></span>
+          <button type="button" id="link-pending-cancel" class="text-btn">Cancel</button>
+        </div>
+      </div>
+
+      <div id="link-choice" class="choice" hidden>
+        <div class="choice-head">
+          <strong id="link-choice-title"></strong>
+          <span id="link-choice-sub"></span>
+        </div>
+        <p id="link-choice-note" class="choice-note"></p>
+        <button type="button" id="link-oldest" class="btn primary block"></button>
+        <ul id="link-candidates" class="candidates"></ul>
+        <button type="button" id="link-choice-cancel" class="text-btn">Cancel</button>
+      </div>
+
+      <details id="link-test-labels" class="test-labels" hidden>
+        <summary>Test labels <span>demo only · tap to send a scan</span></summary>
+        <div id="link-test-groups"></div>
+      </details>
+
+      <div class="section-head">
+        <h2>Linked on this device</h2>
+        <span id="link-count" class="count"></span>
+      </div>
+      <ul id="link-list" class="scans"></ul>
+      <p id="link-empty" class="empty">No units linked yet.</p>
     </section>
 
     <!-- Posted -->

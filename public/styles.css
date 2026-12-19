@@ -253,3 +253,21 @@ body.at-login .bar { display: none; }
 .segmented button { min-height: 40px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink-2); font-weight: 600; cursor: pointer; }
 .segmented button.on { background: var(--surface); color: var(--accent); box-shadow: var(--shadow); }
 .other-lines { margin: -4px 4px 10px; font-size: 13px; color: var(--ink-3); }
+
+.segmented.three { grid-template-columns: 1fr 1fr 1fr; }
+#modes { max-width: 640px; margin: 0 auto 12px; }
+
+/* link stock */
+.link-intro { margin: 0 4px 12px; color: var(--ink-2); font-size: 14px; }
+.whs-row { display: flex; align-items: center; gap: 10px; margin: 0 4px 12px; font-size: 14px; font-weight: 600; color: var(--ink-2); }
+.whs-row select { flex: 1; min-height: 44px; padding: 0 10px; border: 1px solid var(--hair); border-radius: var(--r-md); background: var(--surface); font: inherit; color: var(--ink); }
+.choice { margin-top: 12px; padding: 16px; background: var(--surface); border: 2px solid var(--accent); border-radius: var(--r-lg); box-shadow: var(--shadow); }
+.choice-head strong { display: block; font-size: 16px; }
+.choice-head span { color: var(--ink-2); font-size: 14px; }
+.choice-note { margin: 10px 0 12px; font-size: 13px; color: var(--ink-2); }
+.choice-note.warn { color: #7d4204; background: var(--warn-soft); padding: 8px 10px; border-radius: var(--r-sm); }
+.candidates { list-style: none; margin: 12px 0 8px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.candidates button { width: 100%; text-align: left; padding: 10px 12px; border: 1px solid var(--hair); border-radius: var(--r-md); background: var(--bg); cursor: pointer; }
+.candidates button:hover { border-color: var(--accent); background: var(--accent-soft); }
+.candidates b { display: block; font: 600 14px/1.3 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.candidates span { font-size: 12px; color: var(--ink-3); }

@@ -93,13 +93,23 @@ export const slSalesOrders = [
 
 // Serials HEALTHWARE's SAP already holds. 1101190502 is the telescope on RW's example label
 // (received 24 Oct 2026); 34, 39 and 4-3 are real HWPL20421 serials, not RW label serials.
+// WhsCode and InStock stand in for SAP's serial stock table (OSRQ); 2-0 has left stock.
+const serial = (DocEntry, ItemCode, SerialNumber, WhsCode, AdmissionDate, InStock = true) =>
+  ({ DocEntry, ItemCode, SerialNumber, MfrSerialNo: '', AdmissionDate: `${AdmissionDate}T00:00:00Z`, ManufactureDate: null, WhsCode, InStock });
 export const slSerials = [
-  { ItemCode: 'HWPL20696', SerialNumber: '1101190502' },
-  { ItemCode: 'HWPL20421', SerialNumber: '34' },
-  { ItemCode: 'HWPL20421', SerialNumber: '39' },
-  { ItemCode: 'HWPL20421', SerialNumber: '4-3' },
-  { ItemCode: 'HWPL20428', SerialNumber: '1625481-1' },
-  { ItemCode: 'HWPL20428', SerialNumber: '9' },
+  serial(9001, 'HWPL20696', '1101190502', 'STK-WH', '2026-10-24'),
+  serial(9011, 'HWPL20421', '34', 'STK-WH', '2026-12-17'),
+  serial(9012, 'HWPL20421', '39', 'STK-WH', '2026-12-17'),
+  serial(9013, 'HWPL20421', '4-3', 'STK-WH', '2026-12-17'),
+  serial(9014, 'HWPL20421', '2-0', 'EQ-Spare', '2025-03-02', false),
+  serial(9021, 'HWPL20428', '1625481-1', 'STK-WH', '2026-11-02'),
+  serial(9022, 'HWPL20428', '9', 'STK-WH', '2026-11-05'),
+];
+
+export const slWarehouses = [
+  { WarehouseCode: 'EQ-Spare', WarehouseName: 'Equipment Spares WH' },
+  { WarehouseCode: 'HO - HYD', WarehouseName: 'HO Warehouse' },
+  { WarehouseCode: 'STK-WH', WarehouseName: 'STOCK Warehouse' },
 ];
 
 export const slBatches = [{ ItemCode: 'HWPL22934', Batch: 'B2026-11' }];

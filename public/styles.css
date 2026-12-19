@@ -39,7 +39,7 @@ button, input { font: inherit; color: inherit; }
   position: sticky; top: 0; z-index: 10;
   display: flex; align-items: center; gap: 8px;
   min-height: 60px; padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top));
-  background: rgba(255, 255, 255, .92); backdrop-filter: saturate(1.4) blur(12px);
+  background: var(--surface);
   border-bottom: 1px solid var(--hair);
 }
 .bar-title { flex: 1; min-width: 0; padding: 0 4px; display: flex; flex-direction: column; }
@@ -47,7 +47,7 @@ button, input { font: inherit; color: inherit; }
 .bar-title span { font-size: 13px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bar-title span:empty { display: none; }
 
-.progress { position: sticky; top: 60px; z-index: 10; height: 3px; background: var(--hair); }
+.progress { position: sticky; top: var(--bar-h, 61px); z-index: 10; height: 3px; background: var(--hair); }
 .progress div { height: 100%; width: 0; background: var(--accent); transition: width .3s ease; }
 .progress.complete div { background: var(--ok); }
 
@@ -122,7 +122,7 @@ label input { margin-top: 6px; font-weight: 400; }
 .empty { color: var(--ink-3); text-align: center; padding: 24px 0; margin: 0; }
 
 /* ---------- scan dock ---------- */
-.scan-dock { position: sticky; top: 63px; z-index: 5; background: var(--bg); padding: 4px 0 8px; margin: -4px 0 0; }
+.scan-dock { position: sticky; top: calc(var(--bar-h, 61px) + 3px); z-index: 5; background: var(--bg); padding: 12px 0 10px; margin: -12px 0 0; box-shadow: 0 0 0 100vmax var(--bg); clip-path: inset(0 -100vmax); }
 .scan-field {
   display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 14px;
   background: var(--surface); border: 2px solid var(--accent); border-radius: var(--r-lg); box-shadow: var(--shadow);
@@ -208,7 +208,7 @@ label input { margin-top: 6px; font-weight: 400; }
 .action-bar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
   padding: 12px 16px; padding-bottom: max(12px, env(safe-area-inset-bottom));
-  background: rgba(255, 255, 255, .94); backdrop-filter: blur(12px); border-top: 1px solid var(--hair);
+  background: var(--surface); border-top: 1px solid var(--hair);
 }
 .action-bar .btn { max-width: 608px; margin: 0 auto; display: flex; min-height: 52px; font-size: 16px; }
 

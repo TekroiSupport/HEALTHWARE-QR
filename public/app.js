@@ -464,6 +464,15 @@ $('done-next').addEventListener('click', async () => {
   await loadPos().catch(showPosError);
 });
 
+// ---------- layout ----------
+
+// The progress bar and scan box stick right under the top bar, whatever its height
+// (one or two lines, phone notch, logo).
+new ResizeObserver(([entry]) => {
+  const h = entry.target.getBoundingClientRect().height;
+  document.documentElement.style.setProperty('--bar-h', `${Math.round(h)}px`);
+}).observe(document.querySelector('.bar'));
+
 // ---------- logo ----------
 
 // Put HEALTHWARE's logo at public/logo.png and it replaces the scan mark on the login screen

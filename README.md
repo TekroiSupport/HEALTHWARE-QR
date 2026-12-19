@@ -62,9 +62,10 @@ scanners that type into the page work over http.
 
 ## Logo and colour
 
-Put HEALTHWARE's logo at `public/logo.png` (a PNG with a transparent background, about
-480 × 120). It then shows on the login screen and in the header; without it the app shows a
-scan icon. The main colour is navy, set by `--accent` at the top of `public/styles.css`.
+HEALTHWARE's logo is `public/logo.png`, taken from healthwareindia.com (120 × 45). It shows on
+the login screen and in the header. A larger version (e.g. 480 × 180, transparent) from
+HEALTHWARE would look sharper on phones; replace the file with the same name. Without the
+file the app shows a scan icon. The main colour is navy, set by `--accent` at the top of `public/styles.css`.
 
 ## Scanner settings
 

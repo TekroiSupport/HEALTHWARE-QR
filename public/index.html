@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#ffffff">
-  <title>RW Receiving · HEALTHWARE</title>
+  <title>RW Scan · HEALTHWARE</title>
   <link rel="stylesheet" href="styles.css">
   <script type="module" src="app.js"></script>
 </head>
@@ -29,7 +29,7 @@
     <button id="back" class="icon-btn" hidden aria-label="Back to purchase orders"><svg><use href="#i-back"/></svg></button>
     <img id="bar-logo" class="bar-logo" alt="HEALTHWARE" hidden>
     <div class="bar-title">
-      <strong id="title">RW Receiving</strong>
+      <strong id="title">RW Scan</strong>
       <span id="subtitle"></span>
     </div>
     <button id="logout" class="icon-btn" hidden aria-label="Log out" title="Log out"><svg><use href="#i-logout"/></svg></button>
@@ -42,8 +42,8 @@
       <div class="login">
         <img id="login-logo" class="brand-logo" alt="HEALTHWARE" hidden>
         <div class="mark"><svg><use href="#i-scan"/></svg></div>
-        <h1>RW Receiving</h1>
-        <p class="lead">Receive Richard Wolf stock into SAP by scanning the labels.</p>
+        <h1>RW Scan</h1>
+        <p class="lead">Receive and deliver Richard Wolf stock in SAP by scanning the labels.</p>
         <form id="login-form" class="panel">
           <label>SAP user name<input name="user" autocomplete="username" autocapitalize="off" required></label>
           <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
@@ -57,11 +57,15 @@
 
     <!-- Purchase orders -->
     <section id="view-pos" class="view" hidden>
+      <div class="segmented" role="tablist" aria-label="Direction">
+        <button type="button" role="tab" data-mode="receive" class="on" aria-selected="true">Receive</button>
+        <button type="button" role="tab" data-mode="deliver" aria-selected="false">Deliver</button>
+      </div>
       <div class="search-row">
-        <input id="po-search" type="search" placeholder="Search PO number or vendor ref" aria-label="Find a purchase order">
+        <input id="po-search" type="search" placeholder="Search PO number or vendor ref" aria-label="Find an order">
         <button id="po-reload" class="icon-btn soft" aria-label="Refresh"><svg><use href="#i-refresh"/></svg></button>
       </div>
-      <p class="section-label">Open Richard Wolf purchase orders</p>
+      <p class="section-label" id="po-list-label">Open Richard Wolf purchase orders</p>
       <ul id="po-list" class="po-list"></ul>
       <p id="po-empty" class="empty" hidden>No open Richard Wolf purchase orders.</p>
     </section>
@@ -94,9 +98,10 @@
       </details>
 
       <div class="section-head">
-        <h2>To receive</h2>
+        <h2 id="todo-title">To receive</h2>
         <span id="po-progress" class="count"></span>
       </div>
+      <p id="other-lines" class="other-lines" hidden></p>
       <ul id="po-lines" class="lines"></ul>
 
       <div class="section-head" id="scans-head">
@@ -112,9 +117,9 @@
     <section id="view-done" class="view" hidden>
       <div class="done">
         <div class="done-mark"><svg><use href="#i-ok"/></svg></div>
-        <h1 id="done-title">Goods receipt saved</h1>
+        <h1 id="done-title">Saved</h1>
         <p id="done-text"></p>
-        <button id="done-next" class="btn primary block">Receive another PO</button>
+        <button id="done-next" class="btn primary block">Back to orders</button>
       </div>
     </section>
   </main>

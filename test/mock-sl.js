@@ -2,9 +2,9 @@
 // Used by the tests and by `npm run demo`. It is not SAP: it does not post stock.
 
 import http from 'node:http';
-import { slItems, slPurchaseOrders, slSerials } from './fixtures.js';
+import { slItems, slPurchaseOrders, slSalesOrders, slSerials, slBatches } from './fixtures.js';
 
-export function startMockServiceLayer({ port = 0, items = slItems, purchaseOrders = slPurchaseOrders, serials = slSerials } = {}) {
+export function startMockServiceLayer({ port = 0, items = slItems, purchaseOrders = slPurchaseOrders, salesOrders = slSalesOrders, serials = slSerials, batches = slBatches } = {}) {
   const posted = [];
   const sessions = new Set();
   let nextDoc = 500;
@@ -56,6 +56,30 @@ export function startMockServiceLayer({ port = 0, items = slItems, purchaseOrder
       return po ? send(200, po) : fail(404, 'No matching records found (ODBC -2028)');
     }
 
+    if (req.method === 'GET' && p === 'Orders') {
+      const filter = url.searchParams.get('$filter') ?? '';
+      const num = /DocNum eq (\d+)/.exec(filter)?.[1];
+      const name = /contains\(CardName, '([^']*)'\)/.exec(filter)?.[1]?.toLowerCase();
+      const value = salesOrders
+        .filter((o) => o.DocumentStatus === 'bost_Open')
+        .filter((o) => !num || o.DocNum === Number(num))
+        .filter((o) => !name || o.CardName.toLowerCase().includes(name))
+        .map(({ DocumentLines, ...h }) => h);
+      return send(200, { value });
+    }
+    const soMatch = /^Orders\((\d+)\)$/.exec(p);
+    if (req.method === 'GET' && soMatch) {
+      const so = salesOrders.find((x) => x.DocEntry === Number(soMatch[1]));
+      return so ? send(200, so) : fail(404, 'No matching records found (ODBC -2028)');
+    }
+
+    if (req.method === 'GET' && p === 'BatchNumberDetails') {
+      const filter = url.searchParams.get('$filter') ?? '';
+      const itemCode = /ItemCode eq '([^']+)'/.exec(filter)?.[1];
+      const wanted = [...filter.matchAll(/Batch eq '([^']+)'/g)].map((m) => m[1]);
+      return send(200, { value: batches.filter((b) => b.ItemCode === itemCode && wanted.includes(b.Batch)) });
+    }
+
     if (req.method === 'GET' && p === 'SerialNumberDetails') {
       const filter = url.searchParams.get('$filter') ?? '';
       const itemCode = /ItemCode eq '([^']+)'/.exec(filter)?.[1];
@@ -63,13 +87,22 @@ export function startMockServiceLayer({ port = 0, items = slItems, purchaseOrder
       return send(200, { value: serials.filter((s) => s.ItemCode === itemCode && wanted.includes(s.SerialNumber)) });
     }
 
-    if (req.method === 'POST' && (p === 'Drafts' || p === 'PurchaseDeliveryNotes')) {
+    if (req.method === 'POST' && ['Drafts', 'PurchaseDeliveryNotes', 'DeliveryNotes'].includes(p)) {
       const doc = JSON.parse(body);
       for (const l of doc.DocumentLines ?? []) {
-        const po = purchaseOrders.find((x) => x.DocEntry === l.BaseEntry);
-        const pl = po?.DocumentLines.find((x) => x.LineNum === l.BaseLine);
-        if (!pl) return fail(400, `Base document line not found (${l.BaseEntry}/${l.BaseLine})`);
-        if (l.Quantity > pl.RemainingOpenQuantity) return fail(400, 'Quantity exceeds open quantity');
+        const base = l.BaseType === 17 ? salesOrders : purchaseOrders;
+        const o = base.find((x) => x.DocEntry === l.BaseEntry);
+        const bl = o?.DocumentLines.find((x) => x.LineNum === l.BaseLine);
+        if (!bl) return fail(400, `Base document line not found (${l.BaseEntry}/${l.BaseLine})`);
+        if (l.Quantity > bl.RemainingOpenQuantity) return fail(400, 'Quantity exceeds open quantity');
+        // Like SAP, a delivery can only pick serials that exist for the item.
+        if (l.BaseType === 17) {
+          for (const sn of l.SerialNumbers ?? []) {
+            if (!serials.some((x) => x.ItemCode === bl.ItemCode && x.SerialNumber === sn.InternalSerialNumber)) {
+              return fail(400, `Serial number "${sn.InternalSerialNumber}" not found for item ${bl.ItemCode}`);
+            }
+          }
+        }
       }
       nextDoc += 1;
       posted.push({ path: p, body: doc, docNum: nextDoc });

@@ -1,11 +1,28 @@
-// RW Receiving front end. Scans are kept on this device (localStorage) until the goods
-// receipt is saved, so a dropped connection or an expired SAP login loses nothing.
+// RW scanning front end: receive Richard Wolf POs, deliver sales orders. Scans are kept on
+// this device (localStorage) until the document is saved, so a dropped connection or an
+// expired SAP login loses nothing.
 
 const $ = (id) => document.getElementById(id);
 const GS = '\x1d';
 
+// Words that change with the direction of the stock.
+const TEXT = {
+  receive: {
+    label: 'PO', listTitle: 'Receive', listLabel: 'Open Richard Wolf purchase orders',
+    search: 'Search PO number or vendor ref', empty: 'No open Richard Wolf purchase orders.',
+    toDo: 'To receive', doc: 'goods receipt', Doc: 'Goods receipt',
+  },
+  deliver: {
+    label: 'SO', listTitle: 'Deliver', listLabel: 'Open sales orders, newest first',
+    search: 'Search SO number or customer', empty: 'No open sales orders found.',
+    toDo: 'To deliver', doc: 'delivery', Doc: 'Delivery',
+  },
+};
+const T = () => TEXT[state.mode];
+
 const state = {
   me: null,
+  mode: localStorage.getItem('rwscan:mode') === 'deliver' ? 'deliver' : 'receive',
   pos: [],
   po: null,
   scans: [],
@@ -34,7 +51,7 @@ async function api(method, url, body) {
 
 // ---------- storage ----------
 
-const key = (docEntry) => `rwscan:po:${docEntry}`;
+const key = (docEntry, mode = state.mode) => `rwscan:${mode === 'deliver' ? 'so' : 'po'}:${docEntry}`;
 function saveScans() {
   if (!state.po) return;
   localStorage.setItem(key(state.po.docEntry), JSON.stringify({ scans: state.scans, pending: state.pending }));
@@ -62,11 +79,11 @@ function show(view) {
     setTimeout(() => document.querySelector('#login-form input[name=user]').focus(), 0);
   }
   if (view === 'pos') {
-    $('title').textContent = 'Purchase orders';
+    $('title').textContent = T().listTitle;
     $('subtitle').textContent = state.me ? `${state.me.user} · ${state.me.company}` : '';
   }
   if (view === 'done') {
-    $('title').textContent = 'RW Receiving';
+    $('title').textContent = 'RW Scan';
     $('subtitle').textContent = '';
   }
   if (view === 'receive') focusScan();
@@ -126,10 +143,39 @@ $('logout').addEventListener('click', async () => {
 // ---------- purchase orders ----------
 
 async function loadPos() {
-  $('po-list').replaceChildren(el('li', { class: 'empty' }, 'Loading purchase orders…'));
-  const { pos } = await api('GET', '/api/pos');
-  state.pos = pos;
+  const mode = state.mode;
+  $('po-list').replaceChildren(el('li', { class: 'empty' }, 'Loading orders…'));
+  // Sales orders are many, so SAP searches them; the few RW POs are filtered here.
+  const q = mode === 'deliver' ? $('po-search').value.trim() : '';
+  const { orders } = await api('GET', `/api/orders/${mode}${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+  if (mode !== state.mode) return;
+  state.pos = orders;
   renderPos();
+}
+
+function setMode(mode) {
+  state.mode = mode;
+  localStorage.setItem('rwscan:mode', mode);
+  for (const b of document.querySelectorAll('.segmented button')) {
+    const on = b.dataset.mode === mode;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', String(on));
+  }
+  $('po-search').placeholder = T().search;
+  $('po-search').setAttribute('aria-label', T().search);
+  $('po-list-label').textContent = T().listLabel;
+  $('po-empty').textContent = T().empty;
+  if (!$('view-pos').hidden) $('title').textContent = T().listTitle;
+}
+
+for (const b of document.querySelectorAll('.segmented button')) {
+  b.addEventListener('click', () => {
+    if (b.dataset.mode === state.mode) return;
+    setMode(b.dataset.mode);
+    $('po-search').value = '';
+    state.pos = [];
+    loadPos().catch(showPosError);
+  });
 }
 
 function formatDate(iso) {
@@ -139,34 +185,42 @@ function formatDate(iso) {
 }
 
 function renderPos() {
-  const q = $('po-search').value.trim().toLowerCase();
-  const list = state.pos.filter((p) => !q || String(p.docNum).includes(q) || (p.vendorRef ?? '').toLowerCase().includes(q));
+  const q = state.mode === 'receive' ? $('po-search').value.trim().toLowerCase() : '';
+  const list = state.pos.filter((p) => !q || String(p.docNum).includes(q) || (p.ref ?? '').toLowerCase().includes(q));
   $('po-empty').hidden = list.length > 0;
   $('po-list').replaceChildren(...list.map((p) => {
     const saved = loadScans(p.docEntry).scans.length;
     return el('li', {}, el('button', { class: 'po-card', onclick: () => openPo(p.docEntry) },
       el('div', { class: 'po-main' },
-        el('strong', {}, `PO ${p.docNum}`),
-        el('span', { class: 'meta' }, [formatDate(p.docDate), p.vendorRef ? `Ref ${p.vendorRef}` : null, p.cardCode].filter(Boolean).join(' · '))),
+        el('strong', {}, `${T().label} ${p.docNum}`),
+        el('span', { class: 'meta' }, (state.mode === 'deliver'
+          ? [formatDate(p.docDate), p.cardName]
+          : [formatDate(p.docDate), p.ref ? `Ref ${p.ref}` : null, p.cardCode]).filter(Boolean).join(' · '))),
       saved ? el('span', { class: 'chip' }, `${saved} scanned`) : null,
       icon('chevron')));
   }));
 }
 
-$('po-search').addEventListener('input', renderPos);
+let searchTimer = null;
+$('po-search').addEventListener('input', () => {
+  if (state.mode === 'receive') return renderPos();
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => loadPos().catch(showPosError), 350);
+});
 $('po-reload').addEventListener('click', () => loadPos().catch(showPosError));
 function showPosError(err) { $('po-list').replaceChildren(el('li', { class: 'empty' }, err.message)); }
 
 // ---------- receiving ----------
 
 async function openPo(docEntry) {
-  const { po } = await api('GET', `/api/pos/${docEntry}`);
+  const { order: po } = await api('GET', `/api/orders/${state.mode}/${docEntry}`);
   state.po = po;
   const saved = loadScans(docEntry);
   state.scans = saved.scans;
   state.pending = saved.pending;
-  $('title').textContent = `PO ${po.docNum}`;
-  $('subtitle').textContent = `${po.cardName}${po.vendorRef ? ` · Ref ${po.vendorRef}` : ''}`;
+  $('title').textContent = `${T().label} ${po.docNum}`;
+  $('todo-title').textContent = T().toDo;
+  $('subtitle').textContent = `${po.cardName}${po.ref ? ` · Ref ${po.ref}` : ''}`;
   setStatus('idle', state.scans.length ? `${state.scans.length} scans kept from before. Carry on scanning.` : 'Scan the 2D code on a Richard Wolf label.');
   render();
   renderTestLabels();
@@ -184,7 +238,7 @@ function render() {
 
   // Spread scanned quantities over PO lines in line order, as the server will.
   const left = new Map(scanned);
-  const rows = po.lines.filter((l) => l.openQty > 0).map((l) => {
+  const rows = po.lines.filter((l) => l.openQty > 0 && l.tracking !== 'not-rw').map((l) => {
     const take = Math.min(l.openQty, left.get(l.itemCode) ?? 0);
     left.set(l.itemCode, (left.get(l.itemCode) ?? 0) - take);
     return { l, take };
@@ -192,6 +246,11 @@ function render() {
   const totalOpen = rows.reduce((a, r) => a + r.l.openQty, 0);
   const totalTake = rows.reduce((a, r) => a + r.take, 0);
   $('po-progress').textContent = `${totalTake} of ${totalOpen} units`;
+  const others = po.lines.filter((l) => l.openQty > 0 && l.tracking === 'not-rw').length;
+  $('other-lines').hidden = others === 0;
+  $('other-lines').textContent = others === 1
+    ? `1 other line is not a Richard Wolf item and stays open on the ${T().label}.`
+    : `${others} other lines are not Richard Wolf items and stay open on the ${T().label}.`;
   $('progress-fill').style.width = `${totalOpen ? (100 * totalTake) / totalOpen : 0}%`;
   $('progress').classList.toggle('complete', totalOpen > 0 && totalTake >= totalOpen);
 
@@ -237,7 +296,7 @@ function render() {
   const units = `${totalTake} unit${totalTake === 1 ? '' : 's'}`;
   $('post-btn').textContent = state.busy
     ? 'Saving in SAP…'
-    : state.me?.postAs === 'document' ? `Post goods receipt · ${units}` : `Save goods receipt draft · ${units}`;
+    : state.me?.postAs === 'document' ? `Post ${T().doc} · ${units}` : `Save ${T().doc} draft · ${units}`;
 }
 
 function removeScan(id) {
@@ -257,7 +316,7 @@ $('pending-cancel').addEventListener('click', () => {
 });
 
 $('clear-btn').addEventListener('click', () => {
-  if (!state.scans.length || !confirm(`Remove all ${state.scans.length} scans for PO ${state.po.docNum}?`)) return;
+  if (!state.scans.length || !confirm(`Remove all ${state.scans.length} scans for ${T().label} ${state.po.docNum}?`)) return;
   state.scans = [];
   state.pending = null;
   saveScans();
@@ -288,7 +347,7 @@ async function submitScan(raw, { fromCamera = false } = {}) {
     lastAt = Date.now();
   }
   try {
-    const r = await api('POST', '/api/scan', { docEntry: state.po.docEntry, raw, pending: state.pending, scans: state.scans });
+    const r = await api('POST', '/api/scan', { mode: state.mode, docEntry: state.po.docEntry, raw, pending: state.pending, scans: state.scans });
     if (r.status === 'added') {
       const id = crypto.randomUUID();
       state.scans.push({ id, ...r.line });
@@ -419,8 +478,8 @@ function feedback(kind) {
 $('post-btn').addEventListener('click', async () => {
   const draft = state.me?.postAs !== 'document';
   const units = state.scans.reduce((a, s) => a + s.quantity, 0);
-  $('confirm-title').textContent = draft ? 'Save goods receipt draft?' : 'Post goods receipt?';
-  $('confirm-text').textContent = `${units} units from ${state.scans.length} scans against PO ${state.po.docNum}.${state.pending ? ' The unfinished scan is left out.' : ''}`;
+  $('confirm-title').textContent = draft ? `Save ${T().doc} draft?` : `Post ${T().doc}?`;
+  $('confirm-text').textContent = `${units} units from ${state.scans.length} scans against ${T().label} ${state.po.docNum}.${state.pending ? ' The unfinished scan is left out.' : ''}`;
   $('confirm-problems').replaceChildren();
   $('confirm-ok').hidden = false;
   $('confirm').showModal();
@@ -435,17 +494,17 @@ async function post() {
   state.busy = true;
   render();
   try {
-    const r = await api('POST', '/api/receive', { docEntry: state.po.docEntry, scans: state.scans });
+    const r = await api('POST', '/api/save', { mode: state.mode, docEntry: state.po.docEntry, scans: state.scans });
     if (r.status === 'error') {
       setStatus('err', 'SAP check failed, nothing saved', r.problems.join(' · '));
       feedback('err');
       return;
     }
     localStorage.removeItem(key(state.po.docEntry));
-    $('done-title').textContent = r.draft ? `Draft ${r.docNum} saved` : `Goods receipt ${r.docNum} posted`;
+    $('done-title').textContent = r.draft ? `Draft ${r.docNum} saved` : `${T().Doc} ${r.docNum} posted`;
     $('done-text').textContent = r.draft
-      ? `Draft goods receipt for PO ${r.poDocNum}, ${r.lines} lines. Open it in SAP (Drafts) to check and add it.`
-      : `Goods receipt PO ${r.docNum} for PO ${r.poDocNum}, ${r.lines} lines.`;
+      ? `Draft ${T().doc} for ${T().label} ${r.orderDocNum}, ${r.lines} lines. Open it in SAP (Drafts) to check and add it.`
+      : `${T().Doc} ${r.docNum} for ${T().label} ${r.orderDocNum}, ${r.lines} lines.`;
     feedback('ok');
     state.po = null;
     state.scans = [];
@@ -461,6 +520,7 @@ async function post() {
 }
 
 $('done-next').addEventListener('click', async () => {
+  $('done-next').blur();
   show('pos');
   await loadPos().catch(showPosError);
 });
@@ -501,6 +561,7 @@ async function start() {
   } catch {
     return;
   }
+  setMode(state.mode);
   show('pos');
   await loadPos().catch(showPosError);
 }
@@ -535,21 +596,27 @@ function renderTestLabels() {
 
   const parts = [...new Map(state.po.lines.filter((l) => l.partNumber && l.openQty > 0)
     .map((l) => [l.partNumber, l])).values()];
-  const hasTelescope = state.po.lines.some((l) => l.itemCode === 'HWPL20696');
-  const hasCleanboard = state.po.lines.some((l) => l.itemCode === 'HWPL21350');
+  const has = (code) => state.po.lines.some((l) => l.itemCode === code && l.openQty > 0);
+  const hasTelescope = has('HWPL20696');
+  const hasCleanboard = has('HWPL21350');
+  const deliver = state.mode === 'deliver';
 
   const groups = [
     ['2D codes', [
-      hasTelescope && btn('Telescope 2D code', 'GS1 Data Matrix with a new serial', () => gs1Telescope(newSerial())),
-      hasTelescope && btn('Telescope already in SAP', 'The example label RW sent: serial 1101190502', gs1Telescope('1101190502')),
+      hasTelescope && !deliver && btn('Telescope 2D code', 'GS1 Data Matrix with a new serial', () => gs1Telescope(newSerial())),
+      hasTelescope && btn(deliver ? 'Telescope 2D code (in stock)' : 'Telescope already in SAP', 'The example label RW sent: serial 1101190502', gs1Telescope('1101190502')),
+      hasTelescope && deliver && btn('Telescope not in SAP', 'A serial SAP has never received', () => gs1Telescope(newSerial())),
+      deliver && has('HWPL22934') && btn('Expired adapter code', 'Batch B2024-01, expired 31 Jan 2025', '010405520700000717250131' + '10B2024-01'),
       hasCleanboard && btn('Mini Cleanboard code', 'RW part-number code (P)103823(S)…', `[)>\x1e06\x1dP103823\x1dS${newSerial()}\x1e\x04`),
       btn('Damaged code', 'GTIN with a wrong check digit', '010405520701983311260703211101190502'),
     ].filter(Boolean)],
     ['1D part-number barcodes (top left of label)', parts.map((l) => btn(l.partNumber.replace(/\./g, ''), `${l.itemCode} ${l.itemName}`, l.partNumber.replace(/\./g, '')))],
     ['1D serial / batch barcodes (bottom left)', [
       btn('New serial number', 'A serial that is not in SAP yet', () => newSerial()),
+      deliver && has('HWPL20421') && btn('Serial 34 (as SAP has it)', 'A serial of HWPL20421 in HEALTHWARE stock', '34'),
+      deliver && has('HWPL20428') && btn('Serial 1625481-1', 'A serial of HWPL20428 in HEALTHWARE stock', '1625481-1'),
       btn('Batch B2026-11', 'A batch number', 'B2026-11'),
-    ]],
+    ].filter(Boolean)],
   ];
   $('test-label-groups').replaceChildren(...groups.filter(([, b]) => b.length).map(([title, buttons]) =>
     el('div', { class: 'test-group' }, el('p', {}, title), el('div', { class: 'test-buttons' }, buttons))));

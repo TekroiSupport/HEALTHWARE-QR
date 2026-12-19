@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 import { decode, DecodeError } from './lib/decode.js';
 import { ItemIndex } from './lib/match.js';
-import { resolveScan, checkScans, buildGrpo } from './lib/receive.js';
+import { resolveScan, checkScans, buildDocument, MODES } from './lib/receive.js';
 import { ServiceLayer, ServiceLayerError } from './lib/sl.js';
 import { loadConfig } from './lib/config.js';
 
@@ -20,12 +20,12 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(here, 'public');
 
 export function createApp(config, { fetchImpl = fetch, log = console } = {}) {
-  const sessions = new Map(); // sid -> { sl, lastSeen, pos: Map(docEntry -> { po, at }) }
+  const sessions = new Map(); // sid -> { sl, lastSeen, orders: Map('mode:docEntry' -> { order, at }) }
   let itemCache = { index: null, at: 0, loading: null };
 
   const SESSION_IDLE_MS = 8 * 60 * 60 * 1000;
   const ITEM_TTL_MS = config.itemCacheMinutes * 60 * 1000;
-  const PO_TTL_MS = 60 * 1000;
+  const ORDER_TTL_MS = 60 * 1000;
 
   setInterval(() => {
     const now = Date.now();
@@ -45,16 +45,48 @@ export function createApp(config, { fetchImpl = fetch, log = console } = {}) {
     return itemCache.loading;
   }
 
-  async function purchaseOrder(session, docEntry, { fresh = false } = {}) {
-    const hit = session.pos.get(docEntry);
-    if (hit && !fresh && Date.now() - hit.at < PO_TTL_MS) return hit.po;
-    const po = await session.sl.purchaseOrder(docEntry);
-    if (!config.vendorCodes.includes(po.cardCode)) {
-      throw new HttpError(403, `PO ${po.docNum} is not from Richard Wolf (${po.cardCode})`);
+  // The order being worked on: a Richard Wolf PO to receive, or a sales order to deliver.
+  async function order(session, mode, docEntry, { fresh = false } = {}) {
+    const key = `${mode}:${docEntry}`;
+    const hit = session.orders.get(key);
+    if (hit && !fresh && Date.now() - hit.at < ORDER_TTL_MS) return hit.order;
+    const o = mode === 'deliver' ? await session.sl.salesOrder(docEntry) : await session.sl.purchaseOrder(docEntry);
+    const label = MODES[mode].label;
+    if (mode === 'receive' && !config.vendorCodes.includes(o.cardCode)) {
+      throw new HttpError(403, `PO ${o.docNum} is not from Richard Wolf (${o.cardCode})`);
     }
-    if (!po.open) throw new HttpError(409, `PO ${po.docNum} is closed`);
-    session.pos.set(docEntry, { po, at: Date.now() });
-    return po;
+    if (!o.open) throw new HttpError(409, `${label} ${o.docNum} is closed`);
+    session.orders.set(key, { order: o, at: Date.now() });
+    return o;
+  }
+
+  function modeOf(value) {
+    if (value === 'receive' || value === 'deliver') return value;
+    throw new HttpError(400, 'mode must be receive or deliver');
+  }
+
+  // Serials and batches: new to SAP when receiving, already in SAP when delivering.
+  async function trackingProblems(sl, mode, scans) {
+    const problems = [];
+    const byItem = (key) => {
+      const m = new Map();
+      for (const s of scans) if (s[key]) m.set(s.itemCode, [...new Set([...(m.get(s.itemCode) ?? []), s[key]])]);
+      return m;
+    };
+    for (const [code, serials] of byItem('serial')) {
+      const known = new Set(await sl.knownSerials(code, serials));
+      for (const serial of serials) {
+        if (mode === 'receive' && known.has(serial)) problems.push(`Serial ${serial} of ${code} is already in SAP`);
+        if (mode === 'deliver' && !known.has(serial)) problems.push(notInSap('Serial', serial, code));
+      }
+    }
+    if (mode === 'deliver') {
+      for (const [code, batches] of byItem('batch')) {
+        const known = new Set(await sl.knownBatches(code, batches));
+        for (const batch of batches) if (!known.has(batch)) problems.push(notInSap('Batch', batch, code));
+      }
+    }
+    return problems;
   }
 
   const routes = {
@@ -70,7 +102,7 @@ export function createApp(config, { fetchImpl = fetch, log = console } = {}) {
         throw e;
       }
       const sid = randomBytes(24).toString('base64url');
-      sessions.set(sid, { sl, lastSeen: Date.now(), pos: new Map() });
+      sessions.set(sid, { sl, lastSeen: Date.now(), orders: new Map() });
       res.setHeader('Set-Cookie', `rwscan=${sid}; HttpOnly; SameSite=Strict; Path=/${config.tls ? '; Secure' : ''}`);
       log.info?.(`login ${user}`);
       return { user, company: config.companyDb };
@@ -90,20 +122,21 @@ export function createApp(config, { fetchImpl = fetch, log = console } = {}) {
       return { user: session.sl.userName, company: config.companyDb, postAs: config.postAsDraft ? 'draft' : 'document' };
     },
 
-    'GET /api/pos': async (req, res, body, session) => {
+    'GET /api/orders/:mode': async (req, res, body, session, sid, [mode], url) => {
       need(session);
-      return { pos: await session.sl.openPurchaseOrders(config.vendorCodes) };
+      if (modeOf(mode) === 'receive') return { orders: await session.sl.openPurchaseOrders(config.vendorCodes) };
+      return { orders: await session.sl.openSalesOrders(url.searchParams.get('q') ?? '') };
     },
 
-    'GET /api/pos/:id': async (req, res, body, session, sid, id) => {
+    'GET /api/orders/:mode/:id': async (req, res, body, session, sid, [mode, id]) => {
       need(session);
-      const po = await purchaseOrder(session, Number(id), { fresh: true });
+      const o = await order(session, modeOf(mode), Number(id), { fresh: true });
       const index = await items(session.sl);
       const byCode = new Map(index.items.map((i) => [i.itemCode, i]));
       return {
-        po: {
-          ...po,
-          lines: po.lines.map((l) => {
+        order: {
+          ...o,
+          lines: o.lines.map((l) => {
             const it = byCode.get(l.itemCode);
             return { ...l, partNumber: it?.partNumber ?? null, tracking: it ? (it.serialManaged ? 'serial' : it.batchManaged ? 'batch' : 'none') : 'not-rw' };
           }),
@@ -113,7 +146,8 @@ export function createApp(config, { fetchImpl = fetch, log = console } = {}) {
 
     'POST /api/scan': async (req, res, body, session) => {
       need(session);
-      const po = await purchaseOrder(session, Number(body.docEntry));
+      const mode = modeOf(body.mode ?? 'receive');
+      const o = await order(session, mode, Number(body.docEntry));
       const index = await items(session.sl);
       let decoded;
       try {
@@ -122,36 +156,33 @@ export function createApp(config, { fetchImpl = fetch, log = console } = {}) {
         if (e instanceof DecodeError) return { status: 'error', message: e.message };
         throw e;
       }
-      const result = resolveScan(decoded, { index, po, scans: arr(body.scans), pending: body.pending ?? null });
-      if (result.status === 'added' && result.line.serial) {
-        const known = await session.sl.knownSerials(result.line.itemCode, [result.line.serial]);
-        if (known.length) {
-          return { status: 'error', message: `Serial ${result.line.serial} of ${result.line.itemCode} is already in SAP` };
-        }
+      const result = resolveScan(decoded, { index, po: o, scans: arr(body.scans), pending: body.pending ?? null, mode, today: today() });
+      if (result.status === 'added') {
+        const [problem] = await trackingProblems(session.sl, mode, [result.line]);
+        if (problem) return { status: 'error', message: problem };
       }
       return { ...result, decoded: summary(decoded) };
     },
 
-    'POST /api/receive': async (req, res, body, session) => {
+    'POST /api/save': async (req, res, body, session) => {
       need(session);
+      const mode = modeOf(body.mode ?? 'receive');
       const scans = arr(body.scans);
       if (!scans.length) throw new HttpError(400, 'Nothing scanned');
-      const po = await purchaseOrder(session, Number(body.docEntry), { fresh: true });
+      const o = await order(session, mode, Number(body.docEntry), { fresh: true });
       const index = await items(session.sl);
-      const problems = checkScans(scans, { index, po });
-
-      const serialsByItem = new Map();
-      for (const s of scans) if (s.serial) serialsByItem.set(s.itemCode, [...(serialsByItem.get(s.itemCode) ?? []), s.serial]);
-      for (const [code, serials] of serialsByItem) {
-        for (const known of await session.sl.knownSerials(code, serials)) problems.push(`Serial ${known} of ${code} is already in SAP`);
-      }
+      const problems = [...checkScans(scans, { index, po: o, mode }), ...await trackingProblems(session.sl, mode, scans)];
       if (problems.length) return { status: 'error', problems };
 
-      const grpo = buildGrpo(po, scans, { index, series: config.grpoSeries, comments: body.comments || null });
-      const created = await session.sl.createGoodsReceiptPo(grpo, { asDraft: config.postAsDraft });
-      session.pos.delete(po.docEntry);
-      log.info?.(`${session.sl.userName} ${created.draft ? 'draft' : 'GRPO'} ${created.docNum} from PO ${po.docNum}, ${scans.length} scans`);
-      return { status: 'posted', ...created, poDocNum: po.docNum, lines: grpo.DocumentLines.length };
+      const series = mode === 'deliver' ? config.deliverySeries : config.grpoSeries;
+      const doc = buildDocument(o, scans, { index, mode, series, comments: body.comments || null });
+      const created = mode === 'deliver'
+        ? await session.sl.createDelivery(doc, { asDraft: config.postAsDraft })
+        : await session.sl.createGoodsReceiptPo(doc, { asDraft: config.postAsDraft });
+      session.orders.delete(`${mode}:${o.docEntry}`);
+      const kind = mode === 'deliver' ? 'Delivery' : 'GRPO';
+      log.info?.(`${session.sl.userName} ${created.draft ? 'draft ' : ''}${kind} ${created.docNum} from ${MODES[mode].label} ${o.docNum}, ${scans.length} scans`);
+      return { status: 'posted', mode, ...created, orderDocNum: o.docNum, lines: doc.DocumentLines.length };
     },
 
     'POST /api/items/refresh': async (req, res, body, session) => {
@@ -174,8 +205,8 @@ export function createApp(config, { fetchImpl = fetch, log = console } = {}) {
     for (const [key, fn] of Object.entries(routes)) {
       const [method, pattern] = key.split(' ');
       if (method !== req.method) continue;
-      const m = new RegExp(`^${pattern.replace(':id', '(\\d+)')}$`).exec(url.pathname);
-      if (m) { handler = fn; param = m[1]; break; }
+      const m = new RegExp(`^${pattern.replace(':mode', '([a-z]+)').replace(':id', '(\\d+)')}$`).exec(url.pathname);
+      if (m) { handler = fn; param = m.slice(1); break; }
     }
     if (!handler) return send(res, 404, { error: 'Not found' });
 
@@ -184,7 +215,7 @@ export function createApp(config, { fetchImpl = fetch, log = console } = {}) {
         throw new HttpError(415, 'Send JSON');
       }
       const body = req.method === 'POST' ? await readJson(req) : {};
-      const out = await handler(req, res, body, session, sid, param);
+      const out = await handler(req, res, body, session, sid, param, url);
       send(res, 200, out);
     } catch (e) {
       if (e instanceof HttpError) return send(res, e.status, { error: e.message });
@@ -213,6 +244,12 @@ function need(session) {
 }
 
 function arr(v) { return Array.isArray(v) ? v : []; }
+
+function today() { return new Date().toISOString().slice(0, 10); }
+
+function notInSap(kind, value, itemCode) {
+  return `${kind} ${value} of ${itemCode} is not in SAP. If this unit was received before label scanning, scan the part number and type the ${kind.toLowerCase()} as SAP has it`;
+}
 
 function summary(d) {
   const { candidates, ...rest } = d;
@@ -267,7 +304,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     : http.createServer(app.handle);
   server.listen(config.port, config.host, () => {
     console.log(`RW scan app on ${config.tls ? 'https' : 'http'}://${config.host}:${config.port}`);
-    console.log(`Service Layer ${config.slBaseUrl}, company ${config.companyDb}, posting as ${config.postAsDraft ? 'DRAFT' : 'GRPO'}`);
+    console.log(`Service Layer ${config.slBaseUrl}, company ${config.companyDb}, saving ${config.postAsDraft ? 'drafts' : 'documents'}`);
     if (!config.tls) console.log('No TLS_CERT/TLS_KEY: phone cameras need https, handheld scanners work over http.');
   });
 }

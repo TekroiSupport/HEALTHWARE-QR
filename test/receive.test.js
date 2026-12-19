@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { decode } from '../lib/decode.js';
 import { ItemIndex, partKey } from '../lib/match.js';
-import { resolveScan, buildGrpo, checkScans } from '../lib/receive.js';
-import { slItems, slPurchaseOrders, labels } from './fixtures.js';
+import { resolveScan, buildGrpo, buildDocument, checkScans } from '../lib/receive.js';
+import { slItems, slPurchaseOrders, slSalesOrders, labels } from './fixtures.js';
 
 const toItem = (r) => ({
   itemCode: r.ItemCode,
@@ -164,4 +164,25 @@ test('checkScans catches tampered or stale scan lists', () => {
   assert.ok(problems.some((p) => /needs a serial/.test(p)));
   assert.ok(problems.some((p) => /HWPL21294 is not on PO 9001/.test(p)));
   assert.ok(problems.some((p) => /NOPE is not an RW item/.test(p)));
+});
+
+const demoSo = toPo(slSalesOrders[1]);
+
+test('delivery: expired label is refused, dates are not sent to SAP', () => {
+  const pending = resolveScan(decode(labels.expiredBatch), { index, po: demoSo, mode: 'deliver', today: '2026-12-19' }).pending;
+  const r = resolveScan(decode('D7305782'), { index, po: demoSo, pending, mode: 'deliver', today: '2026-12-19' });
+  assert.equal(r.status, 'error');
+  assert.match(r.message, /expired on 2025-01-31/);
+
+  const body = buildDocument(demoSo, [{ itemCode: 'HWPL20696', serial: '1101190502', manufactureDate: '2026-07-03', quantity: 1 }], { index, mode: 'deliver', series: 2215 });
+  assert.equal(body.Series, 2215);
+  assert.match(body.Comments, /SO 9101/);
+  assert.deepEqual(body.DocumentLines[0], { BaseType: 17, BaseEntry: 99101, BaseLine: 0, Quantity: 1, WarehouseCode: 'STK-WH', SerialNumbers: [{ InternalSerialNumber: '1101190502', Quantity: 1 }] });
+});
+
+test('delivery: messages speak of the SO', () => {
+  const r = resolveScan(decode('83921817'), { index, po: demoSo, mode: 'deliver' });
+  assert.match(r.message, /nothing open on this SO/);
+  const over = resolveScan(decode('103823'), { index, po: demoSo, mode: 'deliver', scans: [{ itemCode: 'HWPL21350', quantity: 1 }] });
+  assert.match(over.message, /SO has 1 open, 1 already scanned/);
 });

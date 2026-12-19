@@ -2,7 +2,7 @@
   "name": "healthware-rw-scan",
   "version": "0.1.0",
   "private": true,
-  "description": "Receive Richard Wolf stock into HEALTHWARE's SAP Business One by scanning labels",
+  "description": "Receive and deliver Richard Wolf stock in HEALTHWARE's SAP Business One by scanning labels",
   "type": "module",
   "engines": { "node": ">=22.9" },
   "scripts": {

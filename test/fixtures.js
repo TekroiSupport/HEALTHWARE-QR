@@ -30,6 +30,8 @@ export const slItems = [
   item('HWPL20358', 'MINI CLEANBOARD USB', '103824', 'Accessory', 'serial'),
   item('HWPL22934', 'ADAPTER', 'D7305782', 'RW-Accessories&Spares', 'batch'),
   item('HWPL22938', 'ADAPTER', 'D7305782', 'RW-Accessories&Spares', 'none'),
+  item('HWPL20421', 'SHEATH TUBE INSULATED Ø 5MM SL 330MM', '8393933', 'Accessory', 'serial'),
+  item('HWPL20428', 'HANDLE PISTOL SHAPED MONO', '83930073', 'Accessory', 'serial'),
 ];
 
 const line = (LineNum, ItemCode, ItemDescription, RemainingOpenQuantity, WarehouseCode = 'STK-WH') =>
@@ -65,14 +67,50 @@ export const slPurchaseOrders = [
   },
 ];
 
-// Serials HEALTHWARE's SAP already holds (1101190502 was received on 24 Oct 2026).
-export const slSerials = [{ ItemCode: 'HWPL20696', SerialNumber: '1101190502' }];
+// SO 1668 is a real open sales order (International Hospitals Limited) with RW lines.
+// SO 9101 is made up for the demo: the telescope, an adapter batch, a non-medical item and
+// one line that is not an RW item.
+export const slSalesOrders = [
+  {
+    DocEntry: 37706, DocNum: 1668, DocDate: '2026-12-09T00:00:00Z', CardCode: 'C07747', CardName: 'International Hospitals Limited', NumAtCard: null, DocumentStatus: 'bost_Open',
+    DocumentLines: [
+      line(0, 'HWPL20421', 'SHEATH TUBE INSULATED Ø 5MM SL 330MM', 4),
+      line(1, 'HWPL20428', 'HANDLE PISTOL SHAPED MONO', 4),
+      line(2, 'HWPL20420', 'MARYLAND DISSECTOR-INSERT Ø 5MM', 4),
+      line(3, 'HWPL21294', 'ATRAUMAT.GRASP.FORCEPS MONO Ø 5MM BNDL', 4),
+    ],
+  },
+  {
+    DocEntry: 99101, DocNum: 9101, DocDate: '2026-12-19T00:00:00Z', CardCode: 'C07563', CardName: 'Demo Hospital (made up)', NumAtCard: 'DEMO', DocumentStatus: 'bost_Open',
+    DocumentLines: [
+      line(0, 'HWPL20696', 'TELESCOPE 0° Ø 1.9MM WL 178MM', 1),
+      line(1, 'HWPL22934', 'ADAPTER', 2),
+      line(2, 'HWPL21350', 'MINI CLEANBOARD USB', 1),
+      line(3, 'SRV-INSTALL', 'Installation and training (not an RW item)', 1),
+    ],
+  },
+];
+
+// Serials HEALTHWARE's SAP already holds. 1101190502 is the telescope on RW's example label
+// (received 24 Oct 2026); 34, 39 and 4-3 are real HWPL20421 serials, not RW label serials.
+export const slSerials = [
+  { ItemCode: 'HWPL20696', SerialNumber: '1101190502' },
+  { ItemCode: 'HWPL20421', SerialNumber: '34' },
+  { ItemCode: 'HWPL20421', SerialNumber: '39' },
+  { ItemCode: 'HWPL20421', SerialNumber: '4-3' },
+  { ItemCode: 'HWPL20428', SerialNumber: '1625481-1' },
+  { ItemCode: 'HWPL20428', SerialNumber: '9' },
+];
+
+export const slBatches = [{ ItemCode: 'HWPL22934', Batch: 'B2026-11' }];
 
 // The two labels RW sent as examples, as a scanner returns them.
 export const labels = {
   telescopeGs1: ']d2010405520701983211260703211101190502',
   telescopeGs1Printed: '(01)04055207019832(11)260703(21)1101190502',
   telescopeGs1NewSerial: '010405520701983211260703211101190777',
+  // GTIN 04055207000007 (RW's example item 00000), expired 31 Jan 2025, batch B2024-01
+  expiredBatch: '010405520700000717250131' + '10B2024-01',
   cleanboard: '[)>\x1e06\x1dP103823\x1dS123456789\x1e\x04',
   cleanboardPrinted: '(P)103823(S)123456789',
   cleanboardNoSeparators: '[)>06P103823S123456789',

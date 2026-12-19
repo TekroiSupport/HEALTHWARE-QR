@@ -52,15 +52,22 @@ function show(view) {
   for (const v of ['login', 'pos', 'receive', 'done']) $(`view-${v}`).hidden = v !== view;
   $('back').hidden = view !== 'receive';
   $('logout').hidden = view === 'login';
+  $('footer').hidden = view !== 'receive';
+  $('progress').hidden = view !== 'receive';
+  document.body.classList.toggle('at-login', view === 'login');
   if (view !== 'receive') stopCamera();
   if (view === 'login') {
-    $('title').textContent = 'RW Receiving';
-    $('subtitle').textContent = 'HEALTHWARE · Richard Wolf goods receipt';
+    $('title').textContent = '';
+    $('subtitle').textContent = '';
     setTimeout(() => document.querySelector('#login-form input[name=user]').focus(), 0);
   }
   if (view === 'pos') {
-    $('title').textContent = 'Pick a purchase order';
+    $('title').textContent = 'Purchase orders';
     $('subtitle').textContent = state.me ? `${state.me.user} · ${state.me.company}` : '';
+  }
+  if (view === 'done') {
+    $('title').textContent = 'RW Receiving';
+    $('subtitle').textContent = '';
   }
   if (view === 'receive') focusScan();
 }
@@ -76,6 +83,17 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
+// An icon from the sprite in index.html.
+function icon(name) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(NS, 'use');
+  use.setAttribute('href', `#i-${name}`);
+  svg.append(use);
+  return svg;
+}
+
 // ---------- login ----------
 
 $('login-form').addEventListener('submit', async (e) => {
@@ -84,6 +102,7 @@ $('login-form').addEventListener('submit', async (e) => {
   $('login-error').hidden = true;
   const btn = e.target.querySelector('button');
   btn.disabled = true;
+  btn.textContent = 'Logging in…';
   try {
     await api('POST', '/api/login', { user: f.get('user'), password: f.get('password') });
     e.target.reset();
@@ -93,6 +112,7 @@ $('login-form').addEventListener('submit', async (e) => {
     $('login-error').hidden = false;
   } finally {
     btn.disabled = false;
+    btn.textContent = 'Log in';
   }
 });
 
@@ -105,10 +125,16 @@ $('logout').addEventListener('click', async () => {
 // ---------- purchase orders ----------
 
 async function loadPos() {
-  $('po-list').replaceChildren(el('li', { class: 'hint' }, 'Loading…'));
+  $('po-list').replaceChildren(el('li', { class: 'empty' }, 'Loading purchase orders…'));
   const { pos } = await api('GET', '/api/pos');
   state.pos = pos;
   renderPos();
+}
+
+function formatDate(iso) {
+  if (!iso) return '';
+  const [y, m, d] = iso.split('-').map(Number);
+  return `${d} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m - 1]} ${y}`;
 }
 
 function renderPos() {
@@ -117,15 +143,18 @@ function renderPos() {
   $('po-empty').hidden = list.length > 0;
   $('po-list').replaceChildren(...list.map((p) => {
     const saved = loadScans(p.docEntry).scans.length;
-    return el('li', {}, el('button', { class: 'po-item', onclick: () => openPo(p.docEntry) },
-      el('div', {}, el('strong', {}, `PO ${p.docNum}`), el('br'), el('span', {}, `${p.docDate ?? ''}${p.vendorRef ? ` · ref ${p.vendorRef}` : ''}`)),
-      el('span', {}, saved ? `${saved} scanned` : p.cardCode)));
+    return el('li', {}, el('button', { class: 'po-card', onclick: () => openPo(p.docEntry) },
+      el('div', { class: 'po-main' },
+        el('strong', {}, `PO ${p.docNum}`),
+        el('span', { class: 'meta' }, [formatDate(p.docDate), p.vendorRef ? `Ref ${p.vendorRef}` : null, p.cardCode].filter(Boolean).join(' · '))),
+      saved ? el('span', { class: 'chip' }, `${saved} scanned`) : null,
+      icon('chevron')));
   }));
 }
 
 $('po-search').addEventListener('input', renderPos);
 $('po-reload').addEventListener('click', () => loadPos().catch(showPosError));
-function showPosError(err) { $('po-list').replaceChildren(el('li', { class: 'error' }, err.message)); }
+function showPosError(err) { $('po-list').replaceChildren(el('li', { class: 'empty' }, err.message)); }
 
 // ---------- receiving ----------
 
@@ -136,13 +165,15 @@ async function openPo(docEntry) {
   state.scans = saved.scans;
   state.pending = saved.pending;
   $('title').textContent = `PO ${po.docNum}`;
-  $('subtitle').textContent = `${po.cardName}${po.vendorRef ? ` · ref ${po.vendorRef}` : ''}`;
+  $('subtitle').textContent = `${po.cardName}${po.vendorRef ? ` · Ref ${po.vendorRef}` : ''}`;
   setStatus('idle', state.scans.length ? `${state.scans.length} scans kept from before. Carry on scanning.` : 'Scan the 2D code on a Richard Wolf label.');
   render();
   show('receive');
 }
 
 $('back').addEventListener('click', () => { show('pos'); renderPos(); });
+
+let freshId = null;
 
 function render() {
   const po = state.po;
@@ -159,32 +190,52 @@ function render() {
   const totalOpen = rows.reduce((a, r) => a + r.l.openQty, 0);
   const totalTake = rows.reduce((a, r) => a + r.take, 0);
   $('po-progress').textContent = `${totalTake} of ${totalOpen} units`;
+  $('progress-fill').style.width = `${totalOpen ? (100 * totalTake) / totalOpen : 0}%`;
+  $('progress').classList.toggle('complete', totalOpen > 0 && totalTake >= totalOpen);
 
-  $('po-lines').replaceChildren(...rows.map(({ l, take }) => el('tr', { class: take >= l.openQty ? 'full' : '' },
-    el('td', {},
-      el('span', { class: 'code' }, l.itemCode),
-      l.tracking === 'serial' ? el('span', { class: 'tag' }, 'serial') : l.tracking === 'batch' ? el('span', { class: 'tag' }, 'batch') : null,
-      el('div', { class: 'sub' }, `${l.itemName ?? ''}${l.partNumber ? ` · ${l.partNumber}` : ''}`)),
-    el('td', { class: 'num' }, `${take} / ${l.openQty}`))));
+  // Lines still to receive first, finished lines last.
+  const ordered = [...rows].sort((a, b) => (a.take >= a.l.openQty) - (b.take >= b.l.openQty));
+  $('po-lines').replaceChildren(...ordered.map(({ l, take }) => {
+    const full = take >= l.openQty;
+    const bar = el('div');
+    bar.style.width = `${(100 * take) / l.openQty}%`;
+    return el('li', { class: full ? 'full' : '' },
+      full ? el('span', { class: 'tick' }, icon('ok')) : null,
+      el('div', { class: 'line-main' },
+        el('div', { class: 'line-top' },
+          el('span', { class: 'line-code' }, l.itemCode),
+          l.tracking === 'serial' || l.tracking === 'batch' ? el('span', { class: 'pill' }, l.tracking) : null),
+        el('div', { class: 'line-name' }, l.itemName ?? '', l.partNumber ? el('span', { class: 'line-part' }, ` · ${l.partNumber}`) : null)),
+      el('div', { class: 'line-qty' },
+        el('b', {}, take), el('span', {}, ` / ${l.openQty}`),
+        el('div', { class: 'bar-mini' }, bar)));
+  }));
 
-  $('scan-count').textContent = state.scans.length ? `${state.scans.length}` : '';
-  $('scan-list').replaceChildren(...[...state.scans].reverse().map((s) => el('li', {},
-    el('div', { class: 'what' },
-      el('strong', {}, `${s.itemCode}${s.serial ? ` · SN ${s.serial}` : ''}${s.batch ? ` · batch ${s.batch}` : ''}`),
-      el('span', {}, [s.itemName, s.quantity !== 1 ? `qty ${s.quantity}` : null, s.manufactureDate ? `made ${s.manufactureDate}` : null, s.expiryDate ? `expires ${s.expiryDate}` : null].filter(Boolean).join(' · '))),
-    el('button', { class: 'link', 'aria-label': `Remove ${s.itemCode} ${s.serial ?? ''}`, onclick: () => removeScan(s.id) }, 'Remove'))));
+  $('scan-count').textContent = state.scans.length ? String(state.scans.length) : '';
+  $('clear-btn').hidden = state.scans.length === 0;
+  $('scan-empty').hidden = state.scans.length > 0;
+  $('scan-list').replaceChildren(...[...state.scans].reverse().map((s) => el('li', { class: s.id === freshId ? 'fresh' : '' },
+    el('div', { class: 'scan-main' },
+      el('div', { class: 'scan-top' },
+        el('strong', {}, s.itemCode),
+        s.serial ? el('span', { class: 'code-chip' }, `SN ${s.serial}`) : null,
+        s.batch ? el('span', { class: 'code-chip' }, `Batch ${s.batch}`) : null),
+      el('div', { class: 'scan-meta' }, [s.itemName, s.quantity !== 1 ? `Qty ${s.quantity}` : null, s.manufactureDate ? `Made ${formatDate(s.manufactureDate)}` : null, s.expiryDate ? `Expires ${formatDate(s.expiryDate)}` : null].filter(Boolean).join(' · '))),
+    el('button', { class: 'icon-btn', 'aria-label': `Remove ${s.itemCode} ${s.serial ?? s.batch ?? ''}`.trim(), title: 'Remove', onclick: () => removeScan(s.id) }, icon('x')))));
+  freshId = null;
 
   $('pending').hidden = !state.pending;
   if (state.pending) {
     $('pending-text').textContent = state.pending.type === 'part'
-      ? `Waiting for the part-number barcode${state.pending.serial ? ` for serial ${state.pending.serial}` : ''}`
-      : `Waiting for the ${state.pending.item.tracking} barcode of ${state.pending.item.itemCode}`;
+      ? `Now scan the part-number barcode${state.pending.serial ? ` for serial ${state.pending.serial}` : ''}`
+      : `Now scan the ${state.pending.item.tracking} barcode of ${state.pending.item.itemCode}`;
   }
 
   $('post-btn').disabled = state.scans.length === 0 || state.busy;
-  $('post-btn').textContent = state.me?.postAs === 'document'
-    ? `Post goods receipt (${totalTake})`
-    : `Save goods receipt draft (${totalTake})`;
+  const units = `${totalTake} unit${totalTake === 1 ? '' : 's'}`;
+  $('post-btn').textContent = state.busy
+    ? 'Saving in SAP…'
+    : state.me?.postAs === 'document' ? `Post goods receipt · ${units}` : `Save goods receipt draft · ${units}`;
 }
 
 function removeScan(id) {
@@ -215,8 +266,12 @@ $('clear-btn').addEventListener('click', () => {
 
 function setStatus(kind, text, detail) {
   const s = $('status');
-  s.className = `status ${kind}`;
-  s.replaceChildren(text, ...(detail ? [el('small', {}, detail)] : []));
+  s.className = `feedback ${kind}`;
+  if (kind === 'idle') { s.replaceChildren(text); return; }
+  const glyph = { ok: 'ok', warn: 'warn', info: 'scan', err: 'err' }[kind];
+  s.replaceChildren(
+    el('span', { class: 'ico' }, icon(glyph)),
+    el('div', { class: 'txt' }, el('div', { class: 'head' }, text), detail ? el('div', { class: 'sub' }, detail) : null));
 }
 
 let lastRaw = '';
@@ -233,13 +288,15 @@ async function submitScan(raw, { fromCamera = false } = {}) {
   try {
     const r = await api('POST', '/api/scan', { docEntry: state.po.docEntry, raw, pending: state.pending, scans: state.scans });
     if (r.status === 'added') {
-      state.scans.push({ id: crypto.randomUUID(), ...r.line });
+      const id = crypto.randomUUID();
+      state.scans.push({ id, ...r.line });
+      freshId = id;
       state.pending = null;
-      const what = `${r.line.itemCode}${r.line.serial ? ` · SN ${r.line.serial}` : ''}${r.line.batch ? ` · batch ${r.line.batch}` : ''}`;
+      const what = `${r.line.itemCode}${r.line.serial ? ` · SN ${r.line.serial}` : ''}${r.line.batch ? ` · Batch ${r.line.batch}` : ''}`;
       if (r.warnings?.length) { setStatus('warn', `Added ${what}`, r.warnings.join(' ')); feedback('warn'); } else { setStatus('ok', `Added ${what}`, r.line.itemName); feedback('ok'); }
     } else if (r.status === 'need') {
       state.pending = r.pending;
-      setStatus('warn', r.message);
+      setStatus('info', r.message);
       feedback('warn');
     } else {
       // A refused scan also ends any half-finished one, so the next scan starts clean.
@@ -284,7 +341,8 @@ document.addEventListener('click', (e) => {
 $('keyboard-btn').addEventListener('click', () => {
   const typing = input.getAttribute('inputmode') !== 'none';
   input.setAttribute('inputmode', typing ? 'none' : 'text');
-  $('keyboard-btn').textContent = typing ? 'Type' : 'Scanner';
+  $('keyboard-btn').classList.toggle('active', !typing);
+  $('keyboard-btn').setAttribute('aria-pressed', String(!typing));
   input.blur();
   focusScan();
 });
@@ -374,7 +432,6 @@ $('post-btn').addEventListener('click', async () => {
 async function post() {
   state.busy = true;
   render();
-  setStatus('idle', 'Saving in SAP…');
   try {
     const r = await api('POST', '/api/receive', { docEntry: state.po.docEntry, scans: state.scans });
     if (r.status === 'error') {

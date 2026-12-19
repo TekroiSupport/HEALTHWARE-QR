@@ -237,3 +237,13 @@ body.at-login .bar { display: none; }
 .brand-logo { display: block; height: 48px; width: auto; margin: 0 auto 20px; }
 .bar-logo { height: 28px; max-width: 120px; object-fit: contain; margin-left: 4px; }
 .demo-note { margin: 16px 0 0; padding: 12px 14px; border-radius: var(--r-md); background: var(--warn-soft); color: #7d4204; font-size: 14px; text-align: left; }
+
+/* test labels, demo only */
+.test-labels { margin-top: 16px; background: var(--surface); border: 1px dashed #c9ced6; border-radius: var(--r-md); padding: 0 14px; }
+.test-labels summary { cursor: pointer; padding: 12px 0; font-weight: 650; list-style-position: inside; }
+.test-labels summary span { font-weight: 400; color: var(--ink-3); font-size: 13px; margin-left: 4px; }
+.test-group { padding-bottom: 12px; }
+.test-group p { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--ink-3); text-transform: uppercase; letter-spacing: .04em; }
+.test-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.test-label { border: 1px solid var(--hair); background: var(--bg); border-radius: var(--r-sm); padding: 7px 10px; font-size: 13px; font-weight: 600; cursor: pointer; }
+.test-label:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }

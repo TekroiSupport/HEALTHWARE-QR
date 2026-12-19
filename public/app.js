@@ -169,6 +169,7 @@ async function openPo(docEntry) {
   $('subtitle').textContent = `${po.cardName}${po.vendorRef ? ` · Ref ${po.vendorRef}` : ''}`;
   setStatus('idle', state.scans.length ? `${state.scans.length} scans kept from before. Carry on scanning.` : 'Scan the 2D code on a Richard Wolf label.');
   render();
+  renderTestLabels();
   show('receive');
 }
 
@@ -505,9 +506,53 @@ async function start() {
 }
 
 // Tell people on the login screen which SAP company this is, and when it is the demo.
+let isDemo = false;
 fetch('/api/info').then((r) => r.json()).then((info) => {
   if (info.company) $('company-name').textContent = ` · ${info.company}`;
-  $('demo-note').hidden = !info.demo;
+  isDemo = Boolean(info.demo);
+  $('demo-note').hidden = !isDemo;
+  if (state.po) renderTestLabels();
 }).catch(() => {});
+
+// ---------- test labels (demo only) ----------
+
+// What a scanner sends for each part of a Richard Wolf label, so the demo can be tried
+// on a computer with no scanner. Serials are new each time, so they are not "already scanned".
+const newSerial = () => `11${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`;
+// (01) GTIN 04055207019832, (11) made 3 Jul 2026, (21) serial, with the ]d2 prefix a scanner adds.
+const gs1Telescope = (serial) => `]d2` + `0104055207019832` + `11260703` + `21${serial}`;
+
+function renderTestLabels() {
+  const box = $('test-labels');
+  box.hidden = !isDemo || !state.po;
+  if (box.hidden) return;
+  const btn = (label, hint, raw) => el('button', {
+    type: 'button',
+    class: 'test-label',
+    title: hint,
+    onclick: () => { submitScan(typeof raw === 'function' ? raw() : raw); focusScan(); },
+  }, label);
+
+  const parts = [...new Map(state.po.lines.filter((l) => l.partNumber && l.openQty > 0)
+    .map((l) => [l.partNumber, l])).values()];
+  const hasTelescope = state.po.lines.some((l) => l.itemCode === 'HWPL20696');
+  const hasCleanboard = state.po.lines.some((l) => l.itemCode === 'HWPL21350');
+
+  const groups = [
+    ['2D codes', [
+      hasTelescope && btn('Telescope 2D code', 'GS1 Data Matrix with a new serial', () => gs1Telescope(newSerial())),
+      hasTelescope && btn('Telescope already in SAP', 'The example label RW sent: serial 1101190502', gs1Telescope('1101190502')),
+      hasCleanboard && btn('Mini Cleanboard code', 'RW part-number code (P)103823(S)…', `[)>\x1e06\x1dP103823\x1dS${newSerial()}\x1e\x04`),
+      btn('Damaged code', 'GTIN with a wrong check digit', '010405520701983311260703211101190502'),
+    ].filter(Boolean)],
+    ['1D part-number barcodes (top left of label)', parts.map((l) => btn(l.partNumber.replace(/\./g, ''), `${l.itemCode} ${l.itemName}`, l.partNumber.replace(/\./g, '')))],
+    ['1D serial / batch barcodes (bottom left)', [
+      btn('New serial number', 'A serial that is not in SAP yet', () => newSerial()),
+      btn('Batch B2026-11', 'A batch number', 'B2026-11'),
+    ]],
+  ];
+  $('test-label-groups').replaceChildren(...groups.filter(([, b]) => b.length).map(([title, buttons]) =>
+    el('div', { class: 'test-group' }, el('p', {}, title), el('div', { class: 'test-buttons' }, buttons))));
+}
 
 start();

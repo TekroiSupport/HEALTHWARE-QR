@@ -108,6 +108,11 @@ npm test       # decoder, matching, GRPO building, and the API against a mock Se
 npm run demo   # the app on http://localhost:8080 against the mock (any user, password "manager")
 ```
 
+In the demo, the receiving screen has a **Test labels** panel: each button sends what a scanner
+would send for that part of a label, so the app can be tried on a computer with no scanner. You
+can also type a part number (e.g. `8686414`) or a label's printed text
+(e.g. `(01)04055207019832(11)260703(21)1101190999`) into the scan box and press Enter.
+
 The mock (`test/mock-sl.js`) uses real HEALTHWARE items and PO 1249, plus a made-up PO 9001.
 It does not post anything.
 

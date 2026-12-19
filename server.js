@@ -82,6 +82,9 @@ export function createApp(config, { fetchImpl = fetch, log = console } = {}) {
       return { ok: true };
     },
 
+    // Public: what the login screen shows before anyone logs in.
+    'GET /api/info': async () => ({ company: config.companyDb, demo: Boolean(config.demo) }),
+
     'GET /api/me': async (req, res, body, session) => {
       need(session);
       return { user: session.sl.userName, company: config.companyDb, postAs: config.postAsDraft ? 'draft' : 'document' };

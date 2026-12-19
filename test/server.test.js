@@ -43,6 +43,11 @@ test('wrong SAP password is refused', async () => {
   assert.match(r.body.error, /SAP login failed/);
 });
 
+test('login screen info is public and says it is not the demo', async () => {
+  const r = await client()('GET', '/api/info');
+  assert.deepEqual(r.body, { company: 'HEALTHWARE_TEST', demo: false });
+});
+
 test('API needs a login', async () => {
   const r = await client()('GET', '/api/pos');
   assert.equal(r.status, 401);

@@ -495,4 +495,10 @@ async function start() {
   await loadPos().catch(showPosError);
 }
 
+// Tell people on the login screen which SAP company this is, and when it is the demo.
+fetch('/api/info').then((r) => r.json()).then((info) => {
+  if (info.company) $('company-name').textContent = ` · ${info.company}`;
+  $('demo-note').hidden = !info.demo;
+}).catch(() => {});
+
 start();

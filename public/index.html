@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1f3a5f">
+  <title>RW Receiving · HEALTHWARE</title>
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <button id="back" class="icon" hidden aria-label="Back to purchase orders">&#8592;</button>
+    <div class="bar-title">
+      <strong id="title">RW Receiving</strong>
+      <span id="subtitle">HEALTHWARE · Richard Wolf goods receipt</span>
+    </div>
+    <button id="logout" class="link" hidden>Log out</button>
+  </header>
+
+  <main>
+    <!-- Login -->
+    <section id="view-login" class="view" hidden>
+      <form id="login-form" class="card narrow">
+        <h1>Log in with your SAP user</h1>
+        <label>SAP user name<input name="user" autocomplete="username" autocapitalize="off" required></label>
+        <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+        <button class="primary" type="submit">Log in</button>
+        <p id="login-error" class="error" role="alert" hidden></p>
+      </form>
+    </section>
+
+    <!-- Purchase orders -->
+    <section id="view-pos" class="view" hidden>
+      <div class="toolbar">
+        <input id="po-search" type="search" placeholder="Find PO number or vendor ref" aria-label="Find a purchase order">
+        <button id="po-reload" class="secondary">Refresh</button>
+      </div>
+      <p class="hint">Open Richard Wolf purchase orders. Pick the one this shipment belongs to.</p>
+      <ul id="po-list" class="list"></ul>
+      <p id="po-empty" class="hint" hidden>No open Richard Wolf purchase orders.</p>
+    </section>
+
+    <!-- Receiving -->
+    <section id="view-receive" class="view" hidden>
+      <form id="scan-form" class="scan">
+        <input id="scan-input" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="none"
+               placeholder="Scan a label" aria-label="Scanned code">
+        <button type="button" id="camera-btn" class="secondary" hidden>Camera</button>
+        <button type="button" id="keyboard-btn" class="secondary" title="Type a code by hand">Type</button>
+      </form>
+      <div id="camera" class="camera" hidden>
+        <video id="video" playsinline muted></video>
+        <button type="button" id="camera-close" class="secondary">Close camera</button>
+      </div>
+      <div id="status" class="status idle" role="status" aria-live="assertive">Scan the 2D code on a Richard Wolf label.</div>
+      <div id="pending" class="pending" hidden>
+        <span id="pending-text"></span>
+        <button type="button" id="pending-cancel" class="link">Cancel</button>
+      </div>
+
+      <h2>PO lines <span id="po-progress" class="muted"></span></h2>
+      <table class="lines">
+        <thead><tr><th>Item</th><th class="num">Scanned / open</th></tr></thead>
+        <tbody id="po-lines"></tbody>
+      </table>
+
+      <h2>Scanned <span id="scan-count" class="muted"></span></h2>
+      <ul id="scan-list" class="list scans"></ul>
+
+      <div class="footer">
+        <button id="clear-btn" class="secondary">Clear scans</button>
+        <button id="post-btn" class="primary" disabled>Save goods receipt</button>
+      </div>
+    </section>
+
+    <!-- Posted -->
+    <section id="view-done" class="view" hidden>
+      <div class="card narrow done">
+        <h1 id="done-title">Goods receipt saved</h1>
+        <p id="done-text"></p>
+        <button id="done-next" class="primary">Receive another PO</button>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="confirm">
+    <form method="dialog">
+      <h2 id="confirm-title">Save goods receipt?</h2>
+      <p id="confirm-text"></p>
+      <ul id="confirm-problems" class="error-list"></ul>
+      <div class="dialog-actions">
+        <button value="cancel" class="secondary">Back</button>
+        <button value="ok" id="confirm-ok" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

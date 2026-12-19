@@ -5,11 +5,11 @@
   --ink-2: #4b5563;
   --ink-3: #8a929e;
   --hair: #e6e8ec;
-  --accent: #2357d9;
+  --accent: #1e3a5f;
   --accent-ink: #ffffff;
-  --accent-soft: #eaf0fd;
-  --accent-hover: #1c4bc2;
-  --accent-deep: #173f9e;
+  --accent-soft: #e7ecf3;
+  --accent-hover: #162c49;
+  --accent-deep: #1e3a5f;
   --ok: #138a4b;
   --ok-soft: #e8f6ee;
   --warn: #b25e09;
@@ -232,3 +232,7 @@ dialog p { color: var(--ink-2); }
 .feedback.info .head { color: var(--accent-deep); }
 .scans, .po-list { grid-template-columns: minmax(0, 1fr); }
 body.at-login .bar { display: none; }
+
+/* HEALTHWARE logo, shown when public/logo.png exists */
+.brand-logo { display: block; max-width: 200px; max-height: 64px; margin: 0 auto 16px; object-fit: contain; }
+.bar-logo { height: 28px; max-width: 120px; object-fit: contain; margin-left: 4px; }

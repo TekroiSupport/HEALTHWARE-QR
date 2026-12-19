@@ -60,6 +60,12 @@ If the Service Layer uses an internal certificate, give Node the CA with
 **https is needed for phone cameras.** Browsers only allow the camera on https pages. Handheld
 scanners that type into the page work over http.
 
+## Logo and colour
+
+Put HEALTHWARE's logo at `public/logo.png` (a PNG with a transparent background, about
+480 × 120). It then shows on the login screen and in the header; without it the app shows a
+scan icon. The main colour is navy, set by `--accent` at the top of `public/styles.css`.
+
 ## Scanner settings
 
 - Turn on **Data Matrix** and **Code 128**.

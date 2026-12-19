@@ -70,6 +70,7 @@ function show(view) {
     $('subtitle').textContent = '';
   }
   if (view === 'receive') focusScan();
+  updateBarLogo();
 }
 
 function el(tag, attrs = {}, ...children) {
@@ -462,6 +463,25 @@ $('done-next').addEventListener('click', async () => {
   show('pos');
   await loadPos().catch(showPosError);
 });
+
+// ---------- logo ----------
+
+// Put HEALTHWARE's logo at public/logo.png and it replaces the scan mark on the login screen
+// and sits in the header. Without the file the app looks as before.
+let hasLogo = false;
+const logo = new Image();
+logo.addEventListener('load', () => {
+  hasLogo = true;
+  for (const id of ['login-logo', 'bar-logo']) $(id).src = logo.src;
+  $('login-logo').hidden = false;
+  document.querySelector('.login .mark').hidden = true;
+  updateBarLogo();
+});
+logo.src = 'logo.png';
+
+function updateBarLogo() {
+  $('bar-logo').hidden = !hasLogo || $('view-pos').hidden && $('view-done').hidden;
+}
 
 // ---------- start ----------
 
